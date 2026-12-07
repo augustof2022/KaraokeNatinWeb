@@ -225,9 +225,30 @@ async function main() {
       window.__guest.handlers.message({ type: "STATE", rev: 10, state: s });
     });
     await guest.locator("#guest-reconnect").waitFor({ state: "hidden" });
+    // Back from another app: the channel is verified before actions are
+    // accepted, but a quick resync never puts the full-screen dialog up.
     await guest.evaluate(() => window.__guest.handlers.checking("wake"));
-    assert.equal(await guest.locator("#guest-reconnect").isVisible(), true, "a sleeping channel is verified before accepting actions");
+    assert.equal(await guest.locator("#guest-reconnect").isHidden(), true, "a brief wake check does not cover the room");
+    assert.equal(await guest.locator("#view-room").getAttribute("inert"), null, "the room stays readable while it resyncs");
+    assert.equal(await guest.locator("#conn").textContent(), "reconnecting…");
+    assert.equal(await guest.locator("#retry-btn").isHidden(), true, "a brief wake check does not ask the guest to retry");
+    await guest.locator("#play-btn").click();
+    assert.equal(await guest.evaluate(() => window.__guest.sent.filter(m => m.type === "PLAY").length), 0, "a sleeping channel is verified before accepting actions");
+    await guest.locator(".toast", { hasText: "Reconnecting to the room" }).waitFor();
+    await guest.evaluate(() => {
+      window.__guest.handlers.wake();
+      const s = window.KN.room.createState("ABCDEF"); s.rev = 10;
+      window.__guest.handlers.message({ type: "STATE", rev: 10, state: s });
+    });
+    assert.equal(await guest.locator("#conn").textContent(), "connected");
+    await guest.waitForTimeout(5300);
+    assert.equal(await guest.locator("#guest-reconnect").isHidden(), true, "a resync inside the quiet window never shows the dialog");
+    // A wake check that takes longer does bring the dialog up, and keeps it up.
+    await guest.evaluate(() => window.__guest.handlers.checking("wake"));
+    assert.equal(await guest.locator("#guest-reconnect").isHidden(), true);
+    await guest.locator("#guest-reconnect:not([hidden])").waitFor({ timeout: 7000 });
     assert.equal(await guest.locator("#guest-reconnect-title").textContent(), "Reconnecting to the room");
+    assert.equal(await guest.locator("#view-room").getAttribute("inert"), "");
     await guest.evaluate(() => {
       window.__guest.handlers.wake();
       const s = window.KN.room.createState("ABCDEF"); s.rev = 10;

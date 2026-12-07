@@ -12,6 +12,20 @@ Versions follow [Semantic Versioning](https://semver.org/): **patch** (2.6.10 �
 for fixes, **minor** (2.6 → 2.7) for new features, **major** for changes that break
 existing rooms or saved data.
 
+## [2.6.12] - 2026-12-07
+
+### Fixed
+- **Coming back to the app no longer covers the room with "Reconnecting".** When
+  a guest returns from another app, a locked screen or a brief network drop, the
+  room stays on screen while the connection is checked, and the badge at the top
+  shows **reconnecting…**. Most of the time the room is back in under a second
+  and nothing else appears. The full **Reconnecting to the room** screen now
+  shows only if it takes longer than 5 seconds, or straight away if the phone is
+  offline. Buttons tapped during those seconds are not sent; a short message
+  says to try again in a moment.
+- **Retry now** appears after 15 seconds counted from when the connection
+  dropped, not from when the reconnecting screen appeared.
+
 ## [2.6.11] - 2026-11-16
 
 ### Fixed
