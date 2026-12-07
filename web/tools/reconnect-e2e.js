@@ -173,15 +173,17 @@ async function main() {
   });
   check("test can simulate a briefly disconnected ICE link", simulated);
   if (simulated) {
-    await guest.waitForSelector("#guest-reconnect:not([hidden])");
+    await guest.waitForFunction(() => window.KN.app.guestSynced === false);
     check("ICE interruption blocks room actions immediately", await guest.evaluate(() =>
       window.KN.app.net.send({ type: "SKIP" }) === false));
     await guest.evaluate(() => {
       delete window.__interruptedPc.iceConnectionState;
       window.__interruptedPc.dispatchEvent(new Event("iceconnectionstatechange"));
     });
-    await guest.waitForSelector("#guest-reconnect", { state: "hidden", timeout: 15000 });
-    check("a healed link is verified and synchronized before controls return", true);
+    await guest.waitForFunction(() => window.KN.app.guestSynced === true, null, { timeout: 15000 });
+    await guest.waitForSelector("#conn.conn-ok", { timeout: 5000 });
+    check("a healed link is verified and synchronized before controls return",
+      await guest.locator("#guest-reconnect").isHidden());
   }
 
   /* ── 1. away, and back to a host that restarted ───────────────────────────

@@ -1500,7 +1500,8 @@
       app.guestSynced = false;
       if (app.net.retryNow) app.net.retryNow();
     }
-    updateGuestReconnect();
+    if (app.role === "guest") renderConnection(); else updateGuestReconnect();
+    noteQuietBlock();
     return false;
   }
 
@@ -1522,7 +1523,8 @@
     if (app.role === "guest") {
       if (!guestReady() || app.net.send({ type: CMD.NAME, name: n }) === false) {
         app.guestSynced = false;
-        updateGuestReconnect();
+        renderConnection();
+        noteQuietBlock();
         if (app.net && app.net.retryNow) app.net.retryNow();
         return false;
       }
@@ -1977,14 +1979,19 @@
       unlisted: ["warn", "hosting · invites reconnecting…"]
     };
     // An open data channel alone is not enough: wait for a fresh snapshot.
-    var displayState = app.role === "guest" && ((app.connection === "connected" && !guestReady()) ||
-      (app.connection === "retrying" && !app.guestEverConnected)) ? "connecting" : app.connection;
+    // A guest who was already in the room is reconnecting, not joining.
+    var displayState = app.connection;
+    if (app.role === "guest" && !guestReady() &&
+        (displayState === "connected" || displayState === "connecting" || displayState === "retrying")) {
+      displayState = app.guestEverConnected ? "retrying" : "connecting";
+    }
     var e = map[displayState] || ["bad", displayState];
     badge.className = "conn conn-" + e[0];
     badge.textContent = e[1];
     badge.title = detail ? "via " + detail : "";
-    $("#retry-btn").hidden = app.role !== "guest" || displayState === "connected";
     updateGuestReconnect();
+    // Retry is not offered while a brief reconnect is still sorting itself out.
+    $("#retry-btn").hidden = app.role !== "guest" || displayState === "connected" || reconnectQuiet();
   }
 
   function guestReady() {
@@ -1999,12 +2006,34 @@
    * Stuck = offline, a few failed attempts in a row, or no luck for a while. */
   var RECONNECT_ACTIONS_AFTER_MS = 15000;
   var RECONNECT_ACTIONS_AFTER_FAILURES = 3;
-  var reconnectShownAt = 0;
+  /* A guest who was already in the room and just came back (from another app,
+   * a locked screen, a Wi-Fi blip) is usually synced again in well under a
+   * second. A full-screen "Reconnecting" dialog for that reads as "it broke",
+   * so for the first few seconds the room stays on screen and the header badge
+   * says "reconnecting…". Room actions are still refused until a fresh
+   * snapshot lands; the dialog only appears if that takes longer, or at once
+   * when the device is offline. A first join always shows the dialog. */
+  var RECONNECT_QUIET_MS = 5000;
+  var blockedSince = 0;          // when this guest last stopped being ready
   var reconnectActionsTimer = null;
+  var quietTimer = null;
+  var quietToastAt = 0;
   function reconnectNeedsAction() {
     return navigator.onLine === false ||
       (app.joinFailCount || 0) >= RECONNECT_ACTIONS_AFTER_FAILURES ||
-      (reconnectShownAt > 0 && Date.now() - reconnectShownAt >= RECONNECT_ACTIONS_AFTER_MS);
+      (blockedSince > 0 && Date.now() - blockedSince >= RECONNECT_ACTIONS_AFTER_MS);
+  }
+  function reconnectQuiet() {
+    var overlay = $("#guest-reconnect");
+    return app.role === "guest" && app.guestEverConnected && navigator.onLine !== false &&
+      blockedSince > 0 && Date.now() - blockedSince < RECONNECT_QUIET_MS &&
+      !!overlay && overlay.hidden;   // once the dialog is up, it stays until ready
+  }
+  /** An action refused during the quiet window still deserves an answer. */
+  function noteQuietBlock() {
+    if (!reconnectQuiet() || Date.now() - quietToastAt < 2500) return;
+    quietToastAt = Date.now();
+    toast("Reconnecting to the room… try that again in a moment.", "warn");
   }
   function focusReconnect() {
     var retry = $("#guest-retry");
@@ -2026,6 +2055,20 @@
     var room = $("#view-room");
     if (!overlay || !room) return;
     var blocked = app.role === "guest" && !guestReady();
+    if (!blocked) {
+      blockedSince = 0;
+      clearTimeout(quietTimer); quietTimer = null;
+      clearTimeout(reconnectActionsTimer); reconnectActionsTimer = null;
+    } else if (!blockedSince) {
+      blockedSince = Date.now();
+      // A search started before the drop must not add a song after it.
+      cancelPendingSearch();
+      clearTimeout(quietTimer);
+      quietTimer = setTimeout(function () { quietTimer = null; renderConnection(); }, RECONNECT_QUIET_MS + 50);
+      clearTimeout(reconnectActionsTimer);
+      reconnectActionsTimer = setTimeout(updateGuestReconnect, RECONNECT_ACTIONS_AFTER_MS + 50);
+    }
+    var showOverlay = blocked && !reconnectQuiet();
     var title = $("#guest-reconnect-title");
     var message = $("#guest-reconnect-text");
     if (blocked) {
@@ -2051,11 +2094,6 @@
       help.textContent = failures[app.joinFailure] || "";
       help.hidden = !help.textContent || app.connection === "retrying";
     }
-    if (blocked && overlay.hidden) {
-      reconnectShownAt = Date.now();
-      clearTimeout(reconnectActionsTimer);
-      reconnectActionsTimer = setTimeout(updateGuestReconnect, RECONNECT_ACTIONS_AFTER_MS + 50);
-    }
     if (blocked) {
       var retryButton = $("#guest-retry");
       var showRetry = reconnectNeedsAction();
@@ -2075,19 +2113,15 @@
         app.net.send({type:CMD.RESYNC});
       }, 3000);
     } else { clearInterval(guestSyncTimer); guestSyncTimer = null; }
-    if (blocked && overlay.hidden) {
-      cancelPendingSearch();
+    if (showOverlay && overlay.hidden) {
       focusBeforeReconnect = document.activeElement;
       room.setAttribute("inert", "");
       overlay.hidden = false;
       focusReconnect();
       room.setAttribute("aria-hidden", "true");
-    } else if (!blocked && !overlay.hidden) {
+    } else if (!showOverlay && !overlay.hidden) {
       var restore = overlay.contains(document.activeElement);
       overlay.hidden = true;
-      reconnectShownAt = 0;
-      clearTimeout(reconnectActionsTimer);
-      reconnectActionsTimer = null;
       $("#guest-retry").hidden = true;
       room.removeAttribute("inert");
       room.removeAttribute("aria-hidden");
@@ -3588,7 +3622,7 @@
 
   /* Also the ?v= on every asset in index.html and in sw.js SHELL_FILES.
    * tools/version-check.js fails the build if the three drift apart. */
-  var APP_VERSION = "2.6.11";
+  var APP_VERSION = "2.6.12";
   var UPDATE_CHECK_MS = 30 * 60 * 1000;
 
   var swReg = null;
