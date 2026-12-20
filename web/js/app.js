@@ -1573,6 +1573,7 @@
     app.upNextFor = null;
     app.lastScoreAt = 0;
     document.body.classList.remove("can-manage");
+    updateBackdrop();
     updateGuestReconnect();
     location.hash = "#/";
     showHome();
@@ -1609,6 +1610,7 @@
     $("#view-library").hidden = false;
     document.body.classList.remove("in-room", "is-host");
     mountInto("search-root", "search-slot-library");
+    syncSearchKeyboard();
     mountLibrary("library-slot-standalone");
   }
 
@@ -1832,10 +1834,13 @@
   var stageControlsPressed = false;
 
   function setStageControlsHidden(hidden) {
-    var controls = $("#stage-controls");
-    controls.classList.toggle("stage-controls-hidden", hidden);
-    controls.inert = hidden;
-    controls.setAttribute("aria-hidden", String(hidden));
+    // The fullscreen up-next strip comes and goes with the controls.
+    [$("#stage-controls"), $("#fs-queue")].forEach(function (node) {
+      if (!node) return;
+      node.classList.toggle("stage-controls-hidden", hidden);
+      node.inert = hidden;
+      node.setAttribute("aria-hidden", String(hidden));
+    });
   }
 
   function showStageControls() {
@@ -1847,8 +1852,11 @@
     stageControlsTimer = setTimeout(function hide() {
       stageControlsTimer = null;
       var controls = $("#stage-controls");
+      var strip = $("#fs-queue");
+      var focused = document.activeElement;
       // Never hide a keyboard user's focused control or interrupt a slider drag.
-      if (stageControlsPressed || (stageControlsKeyboard && controls.contains(document.activeElement))) return;
+      if (stageControlsPressed || (stageControlsKeyboard &&
+          (controls.contains(focused) || (strip && strip.contains(focused))))) return;
       if (app.role === "host" && app.state && app.state.player.status === "playing") setStageControlsHidden(true);
     }, 3000);
   }
@@ -1875,6 +1883,13 @@
     });
     global.addEventListener("pointercancel", function () { stageControlsPressed = false; showStageControls(); });
     stage.addEventListener("keydown", function () { stageControlsKeyboard = true; showStageControls(); });
+    // A remote's first press on a fullscreen screen brings the controls back
+    // before deciding where focus goes, so the press lands on something.
+    if (KN.dpad) KN.dpad.onBeforeMove(function () {
+      if (!document.body.classList.contains("stage-fullscreen")) return;
+      stageControlsKeyboard = true;
+      showStageControls();
+    });
     stage.addEventListener("focusin", showStageControls);
     stage.addEventListener("focusout", function () {
       setTimeout(function () {
@@ -1905,6 +1920,7 @@
     $("#room-code-4").textContent = app.state.code;
     $("#name-input").value = app.name;
     renderShare();
+    syncSearchKeyboard();
     render();
   }
 
@@ -2152,6 +2168,8 @@
     renderGames();
     renderConfig();
     syncStageControls();
+
+    updateBackdrop();
 
     var s = app.state;
     $("#guest-count").textContent = String(s.guests.length);
@@ -2584,7 +2602,68 @@
     bar.disabled = !d;
   }
 
+  /* Rebuilding a list throws away whatever had focus in it. With a mouse that
+   * is invisible; with a TV remote it sends the next arrow press back to the
+   * start of the page. Remember the row (by song) and the button (by its
+   * label), rebuild, then put focus back on the same button of the same song. */
+  function keepFocus(container, rebuild) {
+    var focused = document.activeElement;
+    var inside = !!(container && focused && focused !== container && container.contains(focused));
+    var row = inside ? focused.closest("[data-sid]") : null;
+    var sid = row && row.getAttribute("data-sid");
+    var label = inside ? focused.getAttribute("aria-label") : null;
+    var index = row ? Array.prototype.indexOf.call(container.querySelectorAll("[data-sid]"), row) : -1;
+    rebuild();
+    if (!inside || !row) return;
+    var rows = Array.prototype.slice.call(container.querySelectorAll("[data-sid]"));
+    if (!rows.length) return;
+    // The same song if it is still here; otherwise whatever took its place.
+    var again = rows.filter(function (r) { return r.getAttribute("data-sid") === sid; })[0] ||
+      rows[Math.min(index, rows.length - 1)];
+    var buttons = again.matches("button") ? [again] : Array.prototype.slice.call(again.querySelectorAll("button"));
+    var target = buttons.filter(function (b) { return b.getAttribute("aria-label") === label; })[0] || buttons[0];
+    if (target && target.offsetParent !== null) target.focus({ preventScroll: true });
+  }
+
+  /** Fullscreen's one-row queue along the top. Choosing a song plays it now. */
+  function renderFsQueue() {
+    var strip = $("#fs-queue");
+    var list = $("#fs-queue-list");
+    if (!strip || !list) return;
+    var s = app.state;
+    var songs = app.role === "host" && s ? s.queue : [];
+    strip.hidden = !songs.length;
+    keepFocus(list, function () {
+      list.innerHTML = "";
+      songs.forEach(function (song, i) {
+        var game = KN.games.isGameCard(song);
+        var who = game ? "Song Roulette" : (song.addedBy || "");
+        var item = el("button", {
+          type: "button",
+          class: "fs-queue-item" + (game ? " fs-queue-game" : ""),
+          title: "Play now: " + song.title,
+          "aria-label": "Play now: " + song.title + (who ? ", " + who : ""),
+          "data-sid": song.sid,
+          onclick: function () { dispatch({ type: CMD.PLAY_NOW, sid: song.sid }); }
+        }, [
+          el("span", { class: "fs-queue-num", text: String(i + 1) }),
+          game ? el("span", { class: "fs-queue-thumb fs-queue-dice" }, [KN.icon("dice")]) : thumb("fs-queue-thumb", song.thumb),
+          el("span", { class: "fs-queue-meta" }, [
+            el("span", { class: "fs-queue-title", text: song.title }),
+            who ? el("span", { class: "fs-queue-who", text: who }) : null
+          ])
+        ]);
+        list.appendChild(el("li", {}, [item]));
+      });
+    });
+  }
+
   function renderQueue() {
+    renderFsQueue();
+    keepFocus($("#queue"), renderQueueList);
+  }
+
+  function renderQueueList() {
     var s = app.state;
     var list = $("#queue");
     list.innerHTML = "";
@@ -3441,6 +3520,7 @@
       }
     }
     if (name === "search") mountInto("search-root", "search-slot-room");
+    syncSearchKeyboard();
     if (name === "library") mountLibrary("library-slot-room");
     if (name === "games") renderGames();
     // A roulette left open behind another tab is a sheet over a page nobody
@@ -3622,7 +3702,7 @@
 
   /* Also the ?v= on every asset in index.html and in sw.js SHELL_FILES.
    * tools/version-check.js fails the build if the three drift apart. */
-  var APP_VERSION = "2.6.12";
+  var APP_VERSION = "2.7.0";
   var UPDATE_CHECK_MS = 30 * 60 * 1000;
 
   var swReg = null;
@@ -3853,12 +3933,16 @@
     });
   }
 
+  function isTvDevice() {
+    return /smart.?tv|android tv|googletv|hbbtv|tizen|web0s|webos|bravia|viera|roku|wanbo|t2 max|aft[bmst]/i.test(navigator.userAgent) ||
+      /android\s+[4-9](?:\.\d+)?\b/i.test(navigator.userAgent);
+  }
+
   function setupTVPerformance() {
     var key = "kn:tv-performance";
     var saved = null;
     try { saved = localStorage.getItem(key); } catch (e) { /* storage unavailable */ }
-    var tv = /smart.?tv|android tv|googletv|hbbtv|tizen|web0s|webos|bravia|viera|roku|wanbo|t2 max|aft[bmst]/i.test(navigator.userAgent) ||
-      /android\s+[4-9](?:\.\d+)?\b/i.test(navigator.userAgent);
+    var tv = isTvDevice();
     var checkbox = $("#cfg-tv-performance");
     checkbox.checked = saved === null ? tv : saved === "1";
     function apply() { document.body.classList.toggle("tv-performance", checkbox.checked); }
@@ -3866,6 +3950,222 @@
     checkbox.addEventListener("change", function () {
       apply();
       try { localStorage.setItem(key, checkbox.checked ? "1" : "0"); } catch (e) { /* storage unavailable */ }
+    });
+  }
+
+  /* ---------------- the host's built-in keyboard ----------------
+   * On a TV or tablet the system keyboard covers the video. The host's search
+   * uses the app's own keyboard instead (osk.js), sized to the search panel,
+   * so the room keeps watching and the results stay visible. On by default
+   * for TVs and touch screens; a switch in Setup decides per device. */
+  var searchKeyboard = null;
+  var OSK_KEY = "kn:osk";
+
+  function searchKeyboardWanted() {
+    var box = $("#cfg-osk");
+    return !!(box && box.checked && app.role === "host" &&
+      $("#search-root").parentNode === $("#search-slot-room"));
+  }
+
+  function syncSearchKeyboard() {
+    if (!searchKeyboard) return;
+    var on = searchKeyboardWanted();
+    searchKeyboard.setEnabled(on);
+    var stageQ = $("#stage-q");
+    stageQ.readOnly = on;
+    if (on) stageQ.setAttribute("inputmode", "none"); else stageQ.removeAttribute("inputmode");
+    // Open with the search tab; closed (and the invite QR back) everywhere else.
+    if (on && app.tab === "search") searchKeyboard.open();
+    else if (searchKeyboard.isOpen()) searchKeyboard.close();
+  }
+
+  function setupSearchKeyboard() {
+    if (!KN.osk) return;
+    var box = $("#cfg-osk");
+    var saved = null;
+    try { saved = localStorage.getItem(OSK_KEY); } catch (e) { /* storage unavailable */ }
+    box.checked = saved === null ? KN.osk.preferredByDefault(isTvDevice()) : saved === "1";
+    box.addEventListener("change", function () {
+      try { localStorage.setItem(OSK_KEY, box.checked ? "1" : "0"); } catch (e) { /* storage unavailable */ }
+      syncSearchKeyboard();
+    });
+    searchKeyboard = KN.osk.create($("#q"), $("#search-osk"), {
+      onSubmit: runSearch,
+      onToggle: function (open) {
+        $("#search-root").classList.toggle("osk-active", open);
+        document.body.classList.toggle("osk-open", open);
+      }
+    });
+    // The idle stage's search box hands over to the search tab and its keyboard.
+    function toSearch(e) {
+      if (!searchKeyboard.isEnabled()) return;
+      if (e) e.preventDefault();
+      switchTab("search");
+      searchKeyboard.open();
+      var first = $("#search-osk .osk-key");
+      if (first) first.focus();
+    }
+    var stageQ = $("#stage-q");
+    stageQ.addEventListener("click", toSearch);
+    stageQ.addEventListener("keydown", function (e) {
+      if (searchKeyboard.isEnabled() && (e.key === "Enter" || e.keyCode === 13 || (e.key && e.key.length === 1))) toSearch(e);
+    });
+    syncSearchKeyboard();
+  }
+
+  /* ---------------- the host's screen background ----------------
+   * The host can put its own picture or looping video on the stage. It shows
+   * while nothing is playing and while a song is paused, fading in and out
+   * over the video (3 s by default), in fullscreen and in the normal view.
+   * The file lives on this device only (backdrop.js). */
+  var backdrop = { url: null, kind: null, name: "", fit: "fill", fade: 3, shown: false, pauseTimer: null };
+
+  function backdropWanted() {
+    var s = app.state;
+    if (app.role !== "host" || !backdrop.url || !s) return false;
+    var status = s.player.status;
+    if (!s.now || status === "idle" || status === "paused") return true;
+    // A song starting from the idle screen keeps the background until it
+    // actually plays; buffering in the middle of a song never brings it back.
+    return status === "loading" && backdrop.shown;
+  }
+
+  function updateBackdrop() {
+    var layer = $("#stage-backdrop");
+    if (!layer) return;
+    var want = backdropWanted();
+    var stage = $("#stage");
+    stage.classList.toggle("has-backdrop", !!backdrop.url && app.role === "host");
+    stage.classList.toggle("backdrop-on", want);
+    if (want === backdrop.shown) return;
+    backdrop.shown = want;
+    layer.classList.toggle("on", want);
+    var video = layer.querySelector("video");
+    clearTimeout(backdrop.pauseTimer);
+    if (!video) return;
+    if (want) {
+      var played = video.play();
+      if (played && played.catch) played.catch(function () { /* stays on its first frame */ });
+    } else {
+      // Let it keep moving while it fades, then stop spending the CPU on it.
+      backdrop.pauseTimer = setTimeout(function () { if (!backdrop.shown) video.pause(); }, backdrop.fade * 1000 + 100);
+    }
+  }
+
+  function paintBackdrop() {
+    var layer = $("#stage-backdrop");
+    if (!layer) return;
+    layer.style.setProperty("--backdrop-fade", backdrop.fade + "s");
+    layer.setAttribute("data-fit", backdrop.fit);
+    var old = layer.querySelector("video");
+    if (old) { old.pause(); old.removeAttribute("src"); old.load(); }
+    layer.innerHTML = "";
+    if (backdrop.url && backdrop.kind === "video") {
+      var video = el("video", { class: "stage-backdrop-media", src: backdrop.url, preload: "auto", playsinline: "", "aria-hidden": "true" });
+      video.muted = true;
+      video.loop = true;
+      video.playsInline = true;
+      layer.appendChild(video);
+    } else if (backdrop.url) {
+      var image = el("div", { class: "stage-backdrop-media stage-backdrop-image" });
+      image.style.backgroundImage = "url(\"" + backdrop.url + "\")";
+      layer.appendChild(image);
+    }
+    // Start from hidden so a new file fades in like any other change.
+    backdrop.shown = false;
+    layer.classList.remove("on");
+    updateBackdrop();
+  }
+
+  function renderBackdropSetup() {
+    var has = !!backdrop.url;
+    $("#backdrop-name").textContent = has
+      ? (backdrop.kind === "video" ? "Video: " : "Picture: ") + (backdrop.name || "your file")
+      : "No background";
+    var preview = $("#backdrop-preview");
+    preview.classList.toggle("has-file", has);
+    preview.style.backgroundImage = has && backdrop.kind === "image" ? "url(\"" + backdrop.url + "\")" : "";
+    $("#backdrop-remove").hidden = !has;
+    $("#backdrop-choose").textContent = has ? "Change" : "Choose image or video";
+    var note = $("#backdrop-note");
+    var tiledVideo = backdrop.kind === "video" && backdrop.fit === "tile";
+    note.hidden = !tiledVideo;
+    note.textContent = tiledVideo ? "Tile repeats pictures. A video is fitted to the screen instead." : "";
+  }
+
+  function setBackdropFile(rec) {
+    if (backdrop.url) URL.revokeObjectURL(backdrop.url);
+    backdrop.url = rec ? URL.createObjectURL(rec.blob) : null;
+    backdrop.kind = rec ? rec.kind : null;
+    backdrop.name = rec ? rec.name : "";
+    renderBackdropSetup();
+    paintBackdrop();
+  }
+
+  var backdropEdits = 0;   // each choose or remove; a slower, older answer is ignored
+
+  function setupBackdrop() {
+    if (!KN.backdrop) return;
+    var saved = KN.backdrop.loadSettings();
+    backdrop.fit = saved.fit;
+    backdrop.fade = saved.fade;
+    var fit = $("#backdrop-fit");
+    var fade = $("#backdrop-fade");
+    fit.value = backdrop.fit;
+    fade.value = String(backdrop.fade);
+    if (fade.value !== String(backdrop.fade)) fade.value = "3";
+    function store() { KN.backdrop.saveSettings({ fit: backdrop.fit, fade: backdrop.fade }); }
+
+    $("#backdrop-choose").addEventListener("click", function () { $("#backdrop-file").click(); });
+    $("#backdrop-file").addEventListener("change", function () {
+      var file = this.files && this.files[0];
+      this.value = "";
+      if (!file) return;
+      var edit = ++backdropEdits;
+      $("#backdrop-name").textContent = "Saving…";
+      KN.backdrop.saveFile(file).then(function (rec) {
+        if (edit !== backdropEdits) return;   // replaced or removed meanwhile
+        setBackdropFile(rec);
+        toast(rec.kept ? "Background set" : "Background set for now. This browser will not keep it after a reload.", rec.kept ? "ok" : "warn");
+      }, function (err) {
+        if (edit !== backdropEdits) return;
+        renderBackdropSetup();
+        var why = err && err.message;
+        toast(why === "unsupported" ? "Choose a picture or a video file." :
+          why === "quota" ? "That file is too big to keep on this device. Try a smaller picture or a shorter video." :
+          "The background could not be saved.", "warn");
+      });
+    });
+    $("#backdrop-remove").addEventListener("click", function () {
+      var edit = ++backdropEdits;
+      // Off the screen at once; "removed" only once the device has let go of
+      // the file, so a reload straight after cannot bring it back.
+      setBackdropFile(null);
+      $("#backdrop-name").textContent = "Removing…";
+      $("#backdrop-choose").focus();
+      KN.backdrop.clearFile().then(function () {
+        if (edit !== backdropEdits) return;
+        renderBackdropSetup();
+        toast("Background removed");
+      });
+    });
+    fit.addEventListener("change", function () {
+      backdrop.fit = fit.value;
+      store();
+      $("#stage-backdrop").setAttribute("data-fit", backdrop.fit);
+      renderBackdropSetup();
+    });
+    fade.addEventListener("change", function () {
+      backdrop.fade = Number(fade.value) || 0;
+      store();
+      $("#stage-backdrop").style.setProperty("--backdrop-fade", backdrop.fade + "s");
+    });
+
+    renderBackdropSetup();
+    paintBackdrop();
+    var edit = backdropEdits;
+    KN.backdrop.loadFile().then(function (rec) {
+      if (edit === backdropEdits && rec && rec.kind) setBackdropFile(rec);
     });
   }
 
@@ -4306,6 +4606,8 @@
     setupStageControls();
     setupYouTubeAccount();
     setupTVPerformance();
+    setupSearchKeyboard();
+    setupBackdrop();
     setupUpdateUI();
     switchTab("queue");
     startLocalClock();
