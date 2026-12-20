@@ -247,8 +247,9 @@ async function main() {
     assert.deepEqual(vid, { loop: true, muted: true }, "a video background loops without sound");
     assert.equal(await page.locator("#backdrop-note").isVisible(), true, "tiling a video explains what happens instead");
     await page.locator("#backdrop-remove").click();
-    assert.equal(await page.locator("#stage-backdrop").evaluate((n) => n.children.length), 0);
-    assert.equal(await page.locator("#backdrop-name").textContent(), "No background");
+    assert.equal(await page.locator("#stage-backdrop").evaluate((n) => n.children.length), 0, "removed from the screen at once");
+    // "No background" (and the toast) mean the device has deleted the file.
+    await page.waitForFunction(() => document.getElementById("backdrop-name").textContent === "No background");
     await page.reload();
     await page.waitForFunction(() => !!KN.app.state);
     await page.waitForTimeout(300);

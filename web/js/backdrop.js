@@ -20,6 +20,16 @@
 
   var memory = null;   // fallback when IndexedDB is unavailable (private mode)
 
+  // Reads and writes run one after another, in the order they were asked
+  // for, so a removal can never be overtaken by an earlier save still in
+  // flight, nor a load answer with a file that has since been replaced.
+  var pending = Promise.resolve();
+  function inOrder(task) {
+    var run = pending.then(task, task);
+    pending = run.then(function () {}, function () {});
+    return run;
+  }
+
   function openDb() {
     return new Promise(function (resolve, reject) {
       var idb = global.indexedDB;
@@ -56,7 +66,7 @@
 
   /** Resolves to { blob, kind, name } or null. */
   function loadFile() {
-    return withStore("readonly", function (store) { return store.get(KEY); })
+    return inOrder(function () { return withStore("readonly", function (store) { return store.get(KEY); }); })
       .then(function (rec) {
         if (!rec || !rec.blob) return null;
         return { blob: rec.blob, kind: kindOf(rec.type), name: rec.name || "" };
@@ -69,7 +79,7 @@
     var kind = kindOf(file && file.type);
     if (!kind) return Promise.reject(new Error("unsupported"));
     var rec = { blob: file, type: file.type, name: file.name || "", at: Date.now() };
-    return withStore("readwrite", function (store) { return store.put(rec, KEY); })
+    return inOrder(function () { return withStore("readwrite", function (store) { return store.put(rec, KEY); }); })
       .then(function () {
         memory = null;
         return { blob: file, kind: kind, name: rec.name, kept: true };
@@ -82,9 +92,11 @@
       });
   }
 
+  /** Resolves once the file is gone from the device. */
   function clearFile() {
     memory = null;
-    return withStore("readwrite", function (store) { return store.delete(KEY); }).catch(function () { /* nothing kept */ });
+    return inOrder(function () { return withStore("readwrite", function (store) { return store.delete(KEY); }); })
+      .catch(function () { /* nothing kept */ });
   }
 
   function loadSettings() {

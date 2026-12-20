@@ -4102,6 +4102,8 @@
     paintBackdrop();
   }
 
+  var backdropEdits = 0;   // each choose or remove; a slower, older answer is ignored
+
   function setupBackdrop() {
     if (!KN.backdrop) return;
     var saved = KN.backdrop.loadSettings();
@@ -4119,11 +4121,14 @@
       var file = this.files && this.files[0];
       this.value = "";
       if (!file) return;
+      var edit = ++backdropEdits;
       $("#backdrop-name").textContent = "Saving…";
       KN.backdrop.saveFile(file).then(function (rec) {
+        if (edit !== backdropEdits) return;   // replaced or removed meanwhile
         setBackdropFile(rec);
         toast(rec.kept ? "Background set" : "Background set for now. This browser will not keep it after a reload.", rec.kept ? "ok" : "warn");
       }, function (err) {
+        if (edit !== backdropEdits) return;
         renderBackdropSetup();
         var why = err && err.message;
         toast(why === "unsupported" ? "Choose a picture or a video file." :
@@ -4132,10 +4137,17 @@
       });
     });
     $("#backdrop-remove").addEventListener("click", function () {
-      KN.backdrop.clearFile();
+      var edit = ++backdropEdits;
+      // Off the screen at once; "removed" only once the device has let go of
+      // the file, so a reload straight after cannot bring it back.
       setBackdropFile(null);
+      $("#backdrop-name").textContent = "Removing…";
       $("#backdrop-choose").focus();
-      toast("Background removed");
+      KN.backdrop.clearFile().then(function () {
+        if (edit !== backdropEdits) return;
+        renderBackdropSetup();
+        toast("Background removed");
+      });
     });
     fit.addEventListener("change", function () {
       backdrop.fit = fit.value;
@@ -4151,7 +4163,10 @@
 
     renderBackdropSetup();
     paintBackdrop();
-    KN.backdrop.loadFile().then(function (rec) { if (rec && rec.kind) setBackdropFile(rec); });
+    var edit = backdropEdits;
+    KN.backdrop.loadFile().then(function (rec) {
+      if (edit === backdropEdits && rec && rec.kind) setBackdropFile(rec);
+    });
   }
 
   /* ---------------- routing ---------------- */
