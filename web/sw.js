@@ -25,7 +25,7 @@
 var VERSION = "kn-v14";
 
 /* Matches APP_VERSION in js/app.js and the ?v= in index.html. */
-var ASSET_V = "2.6.12";
+var ASSET_V = "2.7.0";
 var SHELL = VERSION + "-shell";
 
 var SHELL_FILES = [
@@ -54,6 +54,9 @@ var SHELL_FILES = [
     "./js/room.js",
     "./js/player.js",
     "./js/embed.js",
+    "./js/dpad.js",
+    "./js/osk.js",
+    "./js/backdrop.js",
     "./js/app.js"
   ].map(function (u) { return u + "?v=" + ASSET_V; })
 );

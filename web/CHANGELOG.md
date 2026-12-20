@@ -12,6 +12,32 @@ Versions follow [Semantic Versioning](https://semver.org/): **patch** (2.6.10 �
 for fixes, **minor** (2.6 → 2.7) for new features, **major** for changes that break
 existing rooms or saved data.
 
+## [2.7.0] - 2026-12-20
+
+### Added
+- **Up next, in fullscreen.** On the host screen in fullscreen, the next songs
+  show in one row along the top whenever the controls do, and hide with them
+  three seconds into a song. Choosing a song in the row plays it now; the song
+  that was playing goes back to the front of the queue.
+- **Built-in search keyboard on the host.** On a TV or a touch screen, searching
+  from the host screen opens the app's own keyboard inside the side panel instead
+  of the device's keyboard, so the video and the search results stay in view while
+  you type. **Setup → Built-in keyboard** turns it off or on for that device. While
+  the keyboard is open, the invite QR above the tabs is hidden to make room; it
+  comes back when the keyboard closes.
+- **Use the whole host screen with a TV remote.** The arrow keys move between all
+  the buttons — playback controls, the up-next row, tabs, search, the keyboard,
+  search results and Setup — and OK/Enter presses the one that is highlighted, so a
+  TV browser no longer needs its mouse mode. The highlighted button has a bright
+  outline. Moving the mouse or touching the screen hides the outline again.
+- **Screen background.** **Setup → Screen background** takes a picture or a video
+  (the video loops, muted) and shows it on the host screen, in fullscreen and the
+  normal view, while nothing is playing or a song is paused. Press play to go back
+  to the song. Choose **Fill screen**, **Fit to screen**, **Stretch** or **Tile**
+  (a video tiles as **Fit to screen**), and how long the fade takes (3 seconds by
+  default, or off). The file stays on that device; it is not uploaded or sent to
+  guests.
+
 ## [2.6.12] - 2026-12-07
 
 ### Fixed

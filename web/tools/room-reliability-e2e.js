@@ -145,7 +145,13 @@ async function main() {
     });
     assert.equal(await host.locator(".confetti").count(), 0, "TV mode avoids confetti animations");
     await host.locator('.tab[data-tab="search"]').click();
-    await host.locator("#q").fill("karaoke test");
+    // A TV host searches with the built-in keyboard: the field is read-only so
+    // the system keyboard never opens, but a real keyboard still types into it.
+    assert.equal(await host.locator("#q").getAttribute("readonly"), "", "a TV host gets the built-in keyboard");
+    assert.equal(await host.locator("#search-osk .osk").isVisible(), true, "the keyboard opens with the search tab");
+    await host.locator("#q").focus();
+    await host.keyboard.type("karaoke test");
+    assert.equal(await host.locator("#q").inputValue(), "karaoke test");
     await host.locator("#search-form button[type=submit]").click();
     await host.waitForFunction(() => window.__probeCues.length >= 1);
     await host.waitForTimeout(600);
