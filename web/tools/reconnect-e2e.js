@@ -24,6 +24,7 @@ const fs = require("fs");
 const path = require("path");
 const { chromium } = require("playwright");
 const broker = require("./broker");
+const diag = require("./conn-diag");
 
 const ROOT = path.resolve(__dirname, "..");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
@@ -52,19 +53,14 @@ let failures = 0;
 
 /* Guests must name themselves before a room lets them in; a deep link puts the
  * gate up on arrival, so every scripted guest types a name first. */
-/* Rooms ask for approval before letting anyone in — see `joinApproval` in
- * js/room.js. A scripted guest therefore arrives in a lobby and is not a guest
- * at all until the host says so, which is exactly the point of the setting, so
- * every test drives the real door rather than switching it off. */
-async function admit(host, name) {
-  await host.click('.tab[data-tab="singers"]');
-  const row = host.locator("#pending .row", { hasText: name });
-  await row.first().waitFor({ timeout: 25000 });
-  await row.first().locator(".row-actions button").first().click();
+/* Join approval is off by default (see `joinApproval` in js/room.js), so a
+ * scripted guest is in the room as soon as it has named itself. This waits
+ * for the host to list it. The lobby itself is driven in e2e.js. */
+async function joined(host, name) {
   await host.waitForFunction(
     (n) => (window.KN.app.state.guests || []).some((g) => g.name === n),
     name,
-    { timeout: 20000 }
+    { timeout: 25000 }
   );
 }
 
@@ -98,6 +94,7 @@ async function main() {
 
   async function newPage() {
     const ctx = await browser.newContext();
+    await diag.track(ctx);
     await ctx.addInitScript(
       ([p]) => {
         window.KN_BROKERS = [{ host: "127.0.0.1", port: p, path: "/", key: "peerjs" }];
@@ -156,8 +153,8 @@ async function main() {
   const guest = await newPage();
   await guest.goto(base + "#/r/" + code);
   await passNameGate(guest, "Wanderer");
-  await guest.waitForSelector("#conn.conn-ok", { timeout: 30000 });
-  await admit(host, "Wanderer");
+  await diag.waitConnected(guest, [host], 30000);
+  await joined(host, "Wanderer");
   await host.waitForFunction(() => document.querySelector("#guest-count").textContent === "1", null, { timeout: 15000 });
   check("a guest joins the room to begin with", true);
 

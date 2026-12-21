@@ -2859,3 +2859,52 @@ video.stage-backdrop-media { object-fit: cover; }
   font: inherit;
 }
 .backdrop-note { margin-top: 6px; }
+
+/* ── panel paging buttons (host screen) ──
+   Two round buttons over the bottom-right of the side panel that scroll the
+   open tab (search results, Setup, the queue…) by most of a screen, for a TV
+   remote or a pointer. The panel keeps clear of them while they show. */
+.panel-scroll { display: none; }
+@media (min-width: 900px) and (min-height: 560px) {
+  body.is-host .side-col { position: relative; }
+  body.is-host .panel-scroll:not([hidden]) {
+    position: absolute;
+    right: 6px;
+    bottom: 14px;
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  body.is-host.panel-scroll-on .panels { padding-right: 60px; }
+}
+.panel-scroll-btn {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--bg-3);
+  color: var(--ink);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background var(--fast) var(--ease), opacity var(--fast) var(--ease), transform var(--fast) var(--ease);
+}
+.panel-scroll-btn:hover { background: var(--accent); color: #fff; border-color: transparent; }
+.panel-scroll-btn:active { transform: scale(0.94); }
+.panel-scroll-btn[aria-disabled="true"] { opacity: 0.35; }
+.panel-scroll-btn[aria-disabled="true"]:hover { background: var(--bg-3); color: var(--ink); border-color: var(--line); }
+
+/* Shown to the host and its co-hosts only (the Setup tab's shared parts). */
+body:not(.can-manage) .manage-only { display: none !important; }
+.backdrop-progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin-top: 8px;
+  accent-color: var(--accent);
+}
+.backdrop-progress[hidden] { display: none; }

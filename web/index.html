@@ -31,7 +31,7 @@
       } catch (e) { /* private mode — fall back to the system preference */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/app.css?v=2.7.0" />
+  <link rel="stylesheet" href="css/app.css?v=2.8.0" />
 </head>
 
 <body>
@@ -759,7 +759,7 @@
               <ul id="pending" class="list"></ul>
             </div>
             <ul id="singers" class="list"></ul>
-            <p class="side-note">Co-hosts can skip, clear the queue and change the setup.</p>
+            <p class="side-note">Co-hosts can skip, clear the queue, change the setup and set the screen background from their phone.</p>
           </div>
 
           <!-- configuration (host and co-hosts) -->
@@ -781,14 +781,17 @@
                         device keyboard never covers the video. Works with a TV remote.</em>
                   </span>
                 </label>
-                <section class="cfg cfg-block" id="backdrop-setup" aria-labelledby="backdrop-title">
+              </div>
+              <!-- The host sets it from this screen; a co-host from their phone. -->
+              <section class="cfg cfg-block manage-only" id="backdrop-setup" aria-labelledby="backdrop-title">
                   <span class="cfg-text">
                     <strong id="backdrop-title">Screen background</strong>
-                    <em>Your own picture or looping video on this screen while nothing is
+                    <em id="backdrop-about">Your own picture or looping video on this screen while nothing is
                         playing or the song is paused. It stays on this device.</em>
                     <span id="backdrop-preview" class="backdrop-preview">
                       <span id="backdrop-name" class="backdrop-name">No background</span>
                     </span>
+                    <progress id="backdrop-progress" class="backdrop-progress" max="1" value="0" hidden></progress>
                     <span class="backdrop-actions">
                       <button type="button" id="backdrop-choose" class="btn btn-ghost btn-sm">Choose image or video</button>
                       <button type="button" id="backdrop-remove" class="btn btn-quiet btn-sm" hidden>Remove</button>
@@ -817,8 +820,7 @@
                     </span>
                     <em id="backdrop-note" class="backdrop-note" hidden></em>
                   </span>
-                </section>
-              </div>
+              </section>
               <details id="youtube-setup-room" class="youtube-account host-only">
                 <summary>YouTube account (optional)</summary>
                 <p>Have YouTube Premium? Open YouTube on this host device and sign in using
@@ -917,28 +919,35 @@
             </div>
           </div>
         </div>
+        <!-- Host screen: page the open panel (search results, Setup, the queue…)
+             up and down with the remote or a pointer. Shown only while it is
+             longer than the space it has. -->
+        <div id="panel-scroll" class="panel-scroll" role="group" aria-label="Scroll this panel" hidden>
+          <button type="button" class="panel-scroll-btn" data-dir="-1" aria-label="Scroll up" title="Scroll up"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" class="i" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6" /></svg></button>
+          <button type="button" class="panel-scroll-btn" data-dir="1" aria-label="Scroll down" title="Scroll down"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" class="i" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6" /></svg></button>
+        </div>
       </div>
     </div>
   </section>
 
   <div id="toasts" class="toasts" aria-live="polite"></div>
 
-  <script src="js/icons.js?v=2.7.0"></script>
-  <script src="js/sound.js?v=2.7.0"></script>
-  <script src="js/fx.js?v=2.7.0"></script>
-  <script src="js/stats.js?v=2.7.0"></script>
-  <script src="js/games.js?v=2.7.0"></script>
-  <script src="js/qr.js?v=2.7.0"></script>
-  <script src="js/connection-config.js?v=2.7.0"></script>
-  <script src="js/peer.js?v=2.7.0"></script>
-  <script src="js/search.js?v=2.7.0"></script>
-  <script src="js/library.js?v=2.7.0"></script>
-  <script src="js/room.js?v=2.7.0"></script>
-  <script src="js/player.js?v=2.7.0"></script>
-  <script src="js/embed.js?v=2.7.0"></script>
-  <script src="js/dpad.js?v=2.7.0"></script>
-  <script src="js/osk.js?v=2.7.0"></script>
-  <script src="js/backdrop.js?v=2.7.0"></script>
-  <script src="js/app.js?v=2.7.0"></script>
+  <script src="js/icons.js?v=2.8.0"></script>
+  <script src="js/sound.js?v=2.8.0"></script>
+  <script src="js/fx.js?v=2.8.0"></script>
+  <script src="js/stats.js?v=2.8.0"></script>
+  <script src="js/games.js?v=2.8.0"></script>
+  <script src="js/qr.js?v=2.8.0"></script>
+  <script src="js/connection-config.js?v=2.8.0"></script>
+  <script src="js/peer.js?v=2.8.0"></script>
+  <script src="js/search.js?v=2.8.0"></script>
+  <script src="js/library.js?v=2.8.0"></script>
+  <script src="js/room.js?v=2.8.0"></script>
+  <script src="js/player.js?v=2.8.0"></script>
+  <script src="js/embed.js?v=2.8.0"></script>
+  <script src="js/dpad.js?v=2.8.0"></script>
+  <script src="js/osk.js?v=2.8.0"></script>
+  <script src="js/backdrop.js?v=2.8.0"></script>
+  <script src="js/app.js?v=2.8.0"></script>
 </body>
 </html>

@@ -25,7 +25,7 @@
 var VERSION = "kn-v14";
 
 /* Matches APP_VERSION in js/app.js and the ?v= in index.html. */
-var ASSET_V = "2.7.0";
+var ASSET_V = "2.8.0";
 var SHELL = VERSION + "-shell";
 
 var SHELL_FILES = [

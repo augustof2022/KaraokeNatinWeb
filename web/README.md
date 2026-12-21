@@ -385,10 +385,10 @@ dialling is refused for as long as the room lives.
 
 ### The door
 
-**Join approval** is on by default, and it is the one default in Setup that is not about
-taste. A room code is six characters from a 32-symbol alphabet against a public broker:
-guessable given enough tries. Approval is what turns "anyone who guesses the code is in"
-into "anyone who guesses the code is in a lobby".
+**Join approval** is off by default (since 2.8.0): whoever has the code or scans the QR
+walks straight in. A room code is six characters from a 32-symbol alphabet against a
+public broker: guessable given enough tries. Switching approval on in Setup is what turns
+"anyone who guesses the code is in" into "anyone who guesses the code is in a lobby".
 
 Someone waiting there can do exactly two things: say who they are, and ask for a fresh
 snapshot. Every other command is refused where it arrives rather than filtered out of a UI
@@ -607,7 +607,10 @@ node tools/peer-offline-test.js # real transport rejects offline commands and ve
 node tools/player-controls-test.js # quality controls, sound readback, buffering events
 node tools/peer-recovery-test.js # wake/offer/answer races, broker conflicts (no browser)
 node tools/session-recovery-e2e.js # browser resume, identity, explicit leave (stand-in transport)
-node tools/screen-controls-e2e.js # bottom overlay, auto-hide, pause, touch and keyboard behavior
+node tools/screen-controls-e2e.js # bottom overlay, auto-hide after 10 s, pause, touch and keyboard behavior
+node tools/tv-features-e2e.js # up-next row, built-in keyboard, remote navigation, scroll buttons, background
+node --test tools/backdrop-transfer-test.js # a co-host's background sent in acknowledged pieces (no browser)
+node tools/cohost-backdrop-e2e.js # a co-host's phone sets the host screen's background (local broker)
 node tools/windowed-player-e2e.js # windowed player sizing, older CSS support and fullscreen transitions
 node tools/playback-performance-e2e.js # progress without rebuilding the room or rewriting storage
 node tools/leave-room-e2e.js  # app confirmation, room teardown, delayed player setup
