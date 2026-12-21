@@ -91,7 +91,7 @@ async function main() {
     const items = await page.locator(".fs-queue-item").evaluateAll((n) => n.map((b) => Math.round(b.getBoundingClientRect().top)));
     assert.ok(items.every((t) => t === items[0]), "all songs sit in one row");
     assert.ok(strip.y < 40, "the strip runs along the top");
-    await page.waitForSelector("#fs-queue.stage-controls-hidden", { state: "attached", timeout: 5000 });
+    await page.waitForSelector("#fs-queue.stage-controls-hidden", { state: "attached", timeout: 15000 });
     assert.equal(await page.locator("#fs-queue").evaluate((n) => n.inert), true, "the strip hides with the controls while a song plays");
     await page.mouse.move(640, 300);
     await page.waitForSelector("#fs-queue:not(.stage-controls-hidden)");
@@ -103,7 +103,7 @@ async function main() {
 
     /* ── 2. remote: arrow keys in fullscreen ── */
     await page.evaluate(() => document.activeElement && document.activeElement.blur());
-    await page.waitForSelector("#fs-queue.stage-controls-hidden", { state: "attached", timeout: 5000 });
+    await page.waitForSelector("#fs-queue.stage-controls-hidden", { state: "attached", timeout: 15000 });
     await page.keyboard.press("ArrowDown");
     assert.equal(await page.evaluate(() => document.activeElement.id), "play-btn", "the first press reveals the controls and lands on play");
     assert.equal(await page.evaluate(() => document.body.classList.contains("kn-dpad")), true, "remote focus ring is on");
@@ -121,7 +121,7 @@ async function main() {
     assert.equal(await page.evaluate(() => document.activeElement.textContent.indexOf("Playing now") >= 0), true, "left reaches the start of the strip");
     await page.keyboard.press("ArrowRight");
     assert.equal(await page.evaluate(() => document.activeElement.textContent.indexOf("First in line") >= 0), true, "right moves along the strip");
-    await page.waitForTimeout(3400);
+    await page.waitForTimeout(10500);
     assert.equal(await page.locator("#fs-queue").evaluate((n) => n.classList.contains("stage-controls-hidden")), false, "a remote-focused strip does not hide under the user");
     // Focus survives a room update that rebuilds the strip.
     await page.evaluate(() => { KN.app.state.queue.push({ sid: "dd", id: "ddxxxxxxxxx", title: "Late arrival", addedBy: "Di", duration: 100 });
@@ -202,6 +202,54 @@ async function main() {
     await page.locator("#q").fill("typed normally");
     assert.equal(await page.locator("#q").inputValue(), "typed normally");
     console.log("  ok   the keyboard can be switched off in Setup, and Enter toggles a checkbox");
+
+    /* ── 5b. paging long panels with buttons ── */
+    const pill = page.locator("#panel-scroll");
+    const overflows = () => page.evaluate(() => {
+      const box = document.querySelector(".panels");
+      return box.scrollHeight > box.clientHeight + 4;
+    });
+    const dirOff = (d) => page.locator('#panel-scroll [data-dir="' + d + '"]').getAttribute("aria-disabled");
+    await page.waitForFunction(() => document.querySelectorAll("#results .row").length >= 8);
+    assert.equal(await overflows(), true, "eight results are more than the panel holds");
+    await pill.waitFor({ state: "visible" });
+    assert.equal(await dirOff("-1"), "true", "nothing above the top");
+    assert.equal(await dirOff("1"), "false");
+    await page.locator('#panel-scroll [data-dir="1"]').click();
+    await page.waitForFunction(() => document.querySelector(".panels").scrollTop > 100);
+    await page.waitForFunction(() => document.querySelector('#panel-scroll [data-dir="-1"]').getAttribute("aria-disabled") === "false");
+    // With the remote: right from a result reaches the buttons; OK pages down to the end.
+    await page.locator("#results .row").nth(4).locator("button").last().focus();
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await page.evaluate(() => !!document.activeElement.closest("#panel-scroll")), true, "right from a result reaches the scroll buttons");
+    await page.locator('#panel-scroll [data-dir="1"]').focus();
+    for (let i = 0; i < 6 && (await dirOff("1")) !== "true"; i++) {
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(500);
+    }
+    assert.equal(await dirOff("1"), "true", "OK on the down button reaches the end of the list");
+    assert.equal(await page.evaluate(() => { const b = document.querySelector(".panels"); return b.scrollTop + b.clientHeight >= b.scrollHeight - 2; }), true);
+    // The panel keeps clear of the buttons while they show.
+    const right = await page.evaluate(() => {
+      const row = document.querySelector("#results .row").getBoundingClientRect();
+      const btns = document.getElementById("panel-scroll").getBoundingClientRect();
+      return row.right <= btns.left + 1;
+    });
+    assert.equal(right, true, "results do not run under the buttons");
+    // Setup is long too; a short panel has no buttons.
+    await page.locator('.tab[data-tab="config"]').click();
+    await page.waitForFunction(() => {
+      const box = document.querySelector(".panels");
+      return !document.getElementById("panel-scroll").hidden === box.scrollHeight > box.clientHeight + 4;
+    });
+    assert.equal(await overflows(), true, "Setup is longer than the panel at 720p");
+    assert.equal(await pill.isVisible(), true, "Setup gets the scroll buttons");
+    await page.locator('#panel-scroll [data-dir="1"]').click();
+    await page.waitForFunction(() => document.querySelector(".panels").scrollTop > 100);
+    await page.locator('.tab[data-tab="singers"]').click();
+    await page.waitForFunction(() => document.getElementById("panel-scroll").hidden);
+    assert.equal(await overflows(), false, "the singers list fits");
+    console.log("  ok   long panels (search results, Setup) get scroll buttons that work with the remote; short ones do not");
 
     /* ── 6. background picture ── */
     await page.locator('.tab[data-tab="config"]').click();

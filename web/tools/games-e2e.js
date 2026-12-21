@@ -127,15 +127,14 @@ async function openRoulette(page) {
   await page.waitForSelector("#roulette-root:not([hidden])", { timeout: 20000 });
 }
 
-async function admit(host, name) {
-  await host.click('.tab[data-tab="singers"]');
-  const row = host.locator("#pending .row", { hasText: name });
-  await row.first().waitFor({ timeout: 25000 });
-  await row.first().locator(".row-actions button").first().click();
+/* Join approval is off by default (see `joinApproval` in js/room.js), so a
+ * scripted guest is in the room as soon as it has named itself. This waits
+ * for the host to list it. The lobby itself is driven in e2e.js. */
+async function joined(host, name) {
   await host.waitForFunction(
     (n) => (window.KN.app.state.guests || []).some((g) => g.name === n),
     name,
-    { timeout: 20000 }
+    { timeout: 25000 }
   );
 }
 
@@ -207,7 +206,7 @@ async function main() {
   await guest.goto(base + "#/r/" + code);
   await passNameGate(guest, "Maria");
   await guest.waitForSelector("#conn.conn-ok", { timeout: 30000 });
-  await admit(host, "Maria");
+  await joined(host, "Maria");
   await guest.waitForSelector("#lobby-wait", { state: "hidden", timeout: 20000 });
 
   /* ── "all of YouTube" search mode ─────────────────────────────────────── */
@@ -419,7 +418,7 @@ async function main() {
   await phone.goto(base + "#/r/" + code);
   await passNameGate(phone, "Bea");
   await phone.waitForSelector("#conn.conn-ok", { timeout: 30000 });
-  await admit(host, "Bea");
+  await joined(host, "Bea");
   await phone.waitForSelector("#lobby-wait", { state: "hidden", timeout: 20000 });
   await phone.click('.tab[data-tab="games"]');
   check("a phone sees the compact tile too", await phone.locator("#roulette-open").isVisible());

@@ -40,15 +40,21 @@
     GAME_CONFIG: "GAME_CONFIG", // { includeHost } host/co-host only
     GAME_QUEUE: "GAME_QUEUE", // queue a roulette round   host/co-host only
     GAME_AGAIN: "GAME_AGAIN", // spin again, inside the offer window
+    /* The host screen's background, from a co-host's phone. One command, by
+     * `op`: begin { id, name, mime, kind, size } · chunk { id, seq, data }
+     * (base64) · end { id } · cancel { id } · remove · set { fit, fade }.
+     * host/co-host only. */
+    BACKDROP: "BACKDROP",
     RESYNC: "RESYNC"
   };
 
   // host -> guest
   var MSG = {
     WELCOME: "WELCOME",       // { clientId, code }
-    STATE: "STATE",           // { rev, state }
+    STATE: "STATE",           // { rev, state, you } — you: the recipient's client id
     NOTICE: "NOTICE",         // { text, kind }
     WAIT: "WAIT",             // { }          you are in the lobby, awaiting approval
+    BACKDROP: "BACKDROP",     // { id, op: ready|ack|done|fail, seq, reason }  to the sender only
     BYE: "BYE"                // { reason }
   };
 
@@ -63,11 +69,11 @@
       scoring: true,        // score a song when it finishes
       leaderboard: true,    // keep a session-long table of those scores
       maxRun: false,        // cap each singer at two songs back to back
-      /* On by default, and the one default here that is not about taste. A
-       * room code is six characters against a public broker: guessable given
-       * enough tries. Approval is what turns "anyone who guesses the code is
-       * in" into "anyone who guesses the code is in a lobby". */
-      joinApproval: true,
+      /* Off by default: whoever has the code or the QR walks straight in,
+       * which is how a party is usually run. A room code is six characters
+       * against a public broker, so a host who wants a door switches this on
+       * in Setup, and arrivals then wait in a lobby until let in. */
+      joinApproval: false,
       sounds: true,         // the ticks, the drumroll, the chime
       /* Search mode for every phone in the room. On: karaoke tracks only (the
        * query is biased towards karaoke and music videos are filtered out).
@@ -110,6 +116,10 @@
       roulette: KN.games ? KN.games.createRoulette() : null,
       spin: null,              // the wheel, mid-turn — broadcast so every phone sees it
       spinOffer: null,         // { at, ms } the window to spin again
+      /* What the host screen shows behind an idle or paused stage, so a
+       * co-host's Setup can show it: { kind, name, fit, fade }, or null. The
+       * file itself never leaves the host. */
+      backdrop: null,
       startedAt: Date.now()
     };
   }

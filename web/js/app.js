@@ -191,6 +191,7 @@
           if (reason === "relay-unavailable") app.hostJoinError = "The connection service is unavailable. New guests are retrying automatically.";
           else if (reason === "connect-timeout" || reason === "answer-failed") app.hostJoinError = "A guest connection could not finish. Waiting for another attempt…";
           delete app.guestNames[link.id];
+          if (incomingBackdrop && incomingBackdrop.linkId === link.id) dropIncomingBackdrop();
           refreshGuestList();
           // Who's in the room isn't something a guest's queue/playback
           // request could go stale against — don't bump rev over it.
@@ -467,10 +468,14 @@
      * vote. Everything else here still is theirs. */
     if ((data.type === CMD.CONFIG || data.type === CMD.KICK || data.type === CMD.CLEAR ||
          data.type === CMD.APPROVE || data.type === CMD.GAME_CONFIG ||
-         data.type === CMD.GAME_QUEUE) && !app.cohosts[link.id]) {
+         data.type === CMD.GAME_QUEUE || data.type === CMD.BACKDROP) && !app.cohosts[link.id]) {
+      if (data.type === CMD.BACKDROP && data.id) link.send({ type: MSG.BACKDROP, op: "fail", id: data.id, reason: "not-cohost" });
       link.send({ type: MSG.NOTICE, text: "Only the host and co-hosts can do that.", kind: "warn" });
       return;
     }
+    /* A file in pieces is not a request against the queue: it never goes
+     * stale, and it is answered to its sender only. */
+    if (data.type === CMD.BACKDROP) { onBackdropCommand(link, data); return; }
     // Whoever the sender claims to be, a song is credited to the link it came
     // in on. Nothing else would survive one guest typing another's client id.
     if (data.type === CMD.ADD) data.byId = link.id;
@@ -1305,7 +1310,10 @@
   }
 
   function sendStateTo(link) {
-    link.send({ type: MSG.STATE, rev: app.state.rev, state: snapshotFor(link) });
+    /* `you` repeats what WELCOME said. WELCOME goes once, the moment the link
+     * opens, and a send at that instant can be dropped; snapshots keep coming,
+     * so a guest that missed it still learns who it is from the next one. */
+    link.send({ type: MSG.STATE, rev: app.state.rev, state: snapshotFor(link), you: link.id });
   }
 
   var lastBroadcast = 0;
@@ -1442,6 +1450,7 @@
       case MSG.STATE: {
         // Snapshots are authoritative; an out-of-order straggler is dropped.
         if (app.guestSynced && app.state && data.rev < app.state.rev) return;
+        if (data.you) app.clientId = data.you;
         app.state = data.state;
         app.guestSynced = !!(app.net && typeof app.net.isOpen === "function" &&
           app.net.isOpen() && navigator.onLine !== false);
@@ -1473,6 +1482,9 @@
       case MSG.WAIT:
         app.waiting = true;
         renderLobby();
+        break;
+      case MSG.BACKDROP:
+        if (sendingBackdrop && sendingBackdrop.sender) sendingBackdrop.sender.receive(data);
         break;
       case MSG.BYE: {
         var why = {
@@ -1573,6 +1585,9 @@
     app.upNextFor = null;
     app.lastScoreAt = 0;
     document.body.classList.remove("can-manage");
+    stopSendingBackdrop();
+    incomingBackdrop = null;
+    backdrop.busy = "";
     updateBackdrop();
     updateGuestReconnect();
     location.hash = "#/";
@@ -1828,6 +1843,10 @@
     if (focused) focused.focus();
   }
 
+  /* How long fullscreen controls and the up-next row stay up once a song is
+   * playing and nobody is touching them. Long enough to read the queue and
+   * reach a button with a TV remote. */
+  var STAGE_CONTROLS_HIDE_MS = 10000;
   var stageControlsTimer = null;
   var stageControlsStatus = null;
   var stageControlsKeyboard = false;
@@ -1858,7 +1877,7 @@
       if (stageControlsPressed || (stageControlsKeyboard &&
           (controls.contains(focused) || (strip && strip.contains(focused))))) return;
       if (app.role === "host" && app.state && app.state.player.status === "playing") setStageControlsHidden(true);
-    }, 3000);
+    }, STAGE_CONTROLS_HIDE_MS);
   }
 
   function syncStageControls() {
@@ -3521,6 +3540,7 @@
     }
     if (name === "search") mountInto("search-root", "search-slot-room");
     syncSearchKeyboard();
+    queuePanelScroll();
     if (name === "library") mountLibrary("library-slot-room");
     if (name === "games") renderGames();
     // A roulette left open behind another tab is a sheet over a page nobody
@@ -3702,7 +3722,7 @@
 
   /* Also the ?v= on every asset in index.html and in sw.js SHELL_FILES.
    * tools/version-check.js fails the build if the three drift apart. */
-  var APP_VERSION = "2.7.0";
+  var APP_VERSION = "2.8.0";
   var UPDATE_CHECK_MS = 30 * 60 * 1000;
 
   var swReg = null;
@@ -3994,6 +4014,7 @@
       onToggle: function (open) {
         $("#search-root").classList.toggle("osk-active", open);
         document.body.classList.toggle("osk-open", open);
+        queuePanelScroll();
       }
     });
     // The idle stage's search box hands over to the search tab and its keyboard.
@@ -4013,12 +4034,114 @@
     syncSearchKeyboard();
   }
 
+  /* ---------------- paging the side panel (host screen) ----------------
+   * A TV remote can walk down a long panel one control at a time; these two
+   * buttons move a whole screenful, and show only while the open tab (search
+   * results, Setup, the queue…) is longer than the space it has. Whatever
+   * scrolls that tab is used: the side panel, or the result list itself while
+   * the built-in keyboard takes the top of the search panel. */
+
+  var HOST_LAYOUT = "(min-width: 900px) and (min-height: 560px)";
+  var panelScrollFrame = 0;
+
+  function panelScroller() {
+    var node = app.tab === "search" ? $("#results") : $('.panel[data-panel="' + app.tab + '"]');
+    while (node && node !== document.body) {
+      var overflow = getComputedStyle(node).overflowY;
+      if (overflow === "auto" || overflow === "scroll") return node;
+      node = node.parentElement;
+    }
+    return null;
+  }
+
+  function syncPanelScroll() {
+    panelScrollFrame = 0;
+    var pill = $("#panel-scroll");
+    if (!pill) return;
+    var scroller = app.role === "host" && !!(global.matchMedia && global.matchMedia(HOST_LAYOUT).matches)
+      ? panelScroller() : null;
+    var show = !!scroller && scroller.scrollHeight > scroller.clientHeight + 4;
+    if (!show) {
+      if (!pill.hidden && pill.contains(document.activeElement)) {
+        var tab = $('.tab[data-tab="' + app.tab + '"]');
+        if (tab) tab.focus({ preventScroll: true });
+      }
+      pill.hidden = true;
+      document.body.classList.remove("panel-scroll-on");
+      return;
+    }
+    pill.hidden = false;
+    document.body.classList.add("panel-scroll-on");
+    var atTop = scroller.scrollTop <= 2;
+    var atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+    pill.querySelector('[data-dir="-1"]').setAttribute("aria-disabled", String(atTop));
+    pill.querySelector('[data-dir="1"]').setAttribute("aria-disabled", String(atEnd));
+  }
+
+  function queuePanelScroll() {
+    if (!panelScrollFrame) panelScrollFrame = requestAnimationFrame(syncPanelScroll);
+  }
+
+  function setupPanelScroll() {
+    var pill = $("#panel-scroll");
+    if (!pill) return;
+    pill.addEventListener("click", function (e) {
+      var button = e.target.closest("button[data-dir]");
+      var scroller = panelScroller();
+      if (!button || !scroller || button.getAttribute("aria-disabled") === "true") return;
+      var instant = reducedMotion() || document.body.classList.contains("tv-performance");
+      scroller.scrollBy({
+        top: Number(button.getAttribute("data-dir")) * Math.max(80, Math.round(scroller.clientHeight * 0.8)),
+        behavior: instant ? "auto" : "smooth"
+      });
+    });
+    var panels = $(".panels");
+    // Scrolling, content arriving or leaving, a section opening, a resize.
+    panels.addEventListener("scroll", queuePanelScroll, { passive: true });
+    $("#results").addEventListener("scroll", queuePanelScroll, { passive: true });
+    panels.addEventListener("toggle", queuePanelScroll, true);
+    if (global.ResizeObserver) {
+      var sizes = new ResizeObserver(queuePanelScroll);
+      sizes.observe(panels);
+      sizes.observe($("#results"));
+      Array.prototype.forEach.call(panels.querySelectorAll(".panel"), function (panel) { sizes.observe(panel); });
+    }
+    if (global.MutationObserver) new MutationObserver(queuePanelScroll).observe(panels, { childList: true, subtree: true });
+    global.addEventListener("resize", queuePanelScroll);
+  }
+
   /* ---------------- the host's screen background ----------------
    * The host can put its own picture or looping video on the stage. It shows
    * while nothing is playing and while a song is paused, fading in and out
    * over the video (3 s by default), in fullscreen and in the normal view.
-   * The file lives on this device only (backdrop.js). */
-  var backdrop = { url: null, kind: null, name: "", fit: "fill", fade: 3, shown: false, pauseTimer: null };
+   * The file lives on the host device only (backdrop.js).
+   *
+   * A co-host can set it from a phone: the file is prepared there (pictures
+   * scaled down, videos held to 10 s and 20 MB), sent down the room channel
+   * in acknowledged pieces, and checked by the host before it replaces
+   * anything. A co-host's Setup mirrors the host's choice through the room
+   * state (`state.backdrop`), which carries a name, never the file. */
+  var backdrop = { url: null, kind: null, name: "", fit: "fill", fade: 3, shown: false, pauseTimer: null, busy: "" };
+  var FADE_CHOICES = [0, 1, 2, 3, 5, 8, 10];
+  var BACKDROP_STALE_MS = 30000;
+  var backdropEdits = 0;        // each choose or remove; a slower, older answer is ignored
+  var incomingBackdrop = null;  // host: a co-host's file on its way
+  var sendingBackdrop = null;   // co-host: this phone's file on its way
+
+  function backdropInfo() {
+    return {
+      kind: backdrop.url ? backdrop.kind : null,
+      name: backdrop.url ? backdrop.name : "",
+      fit: backdrop.fit,
+      fade: backdrop.fade
+    };
+  }
+
+  /** Tell the co-hosts. A render (inside the broadcast) copies the current
+   * choice into the room state. */
+  function publishBackdrop() {
+    if (app.role === "host" && app.state) broadcastState();
+  }
 
   function backdropWanted() {
     var s = app.state;
@@ -4031,6 +4154,8 @@
   }
 
   function updateBackdrop() {
+    if (app.role === "host" && app.state) app.state.backdrop = backdropInfo();
+    renderBackdropSetup();
     var layer = $("#stage-backdrop");
     if (!layer) return;
     var want = backdropWanted();
@@ -4078,17 +4203,38 @@
   }
 
   function renderBackdropSetup() {
-    var has = !!backdrop.url;
-    $("#backdrop-name").textContent = has
-      ? (backdrop.kind === "video" ? "Video: " : "Picture: ") + (backdrop.name || "your file")
-      : "No background";
+    var section = $("#backdrop-setup");
+    if (!section || !KN.backdrop) return;
+    var host = app.role === "host";
+    var info = host ? backdropInfo()
+      : (app.state && app.state.backdrop) || { kind: null, name: "", fit: KN.backdrop.DEFAULTS.fit, fade: KN.backdrop.DEFAULTS.fade };
+    var has = !!info.kind;
+    var busy = host ? backdrop.busy : (sendingBackdrop ? sendingBackdrop.status : "");
+    $("#backdrop-name").textContent = busy ||
+      (has ? (info.kind === "video" ? "Video: " : "Picture: ") + (info.name || "your file") : "No background");
     var preview = $("#backdrop-preview");
     preview.classList.toggle("has-file", has);
-    preview.style.backgroundImage = has && backdrop.kind === "image" ? "url(\"" + backdrop.url + "\")" : "";
-    $("#backdrop-remove").hidden = !has;
-    $("#backdrop-choose").textContent = has ? "Change" : "Choose image or video";
+    preview.style.backgroundImage = host && has && info.kind === "image" ? "url(\"" + backdrop.url + "\")" : "";
+    $("#backdrop-about").textContent = host
+      ? "Your own picture or looping video on this screen while nothing is playing or the song is paused. It stays on this device."
+      : "Put a picture or a short looping video from this phone on the host screen, shown while nothing is playing or the song is paused. Videos: up to 10 seconds and 20 MB.";
+    var remove = $("#backdrop-remove");
+    remove.hidden = !has || !!busy;
+    var choose = $("#backdrop-choose");
+    choose.textContent = host ? (has ? "Change" : "Choose image or video") : (has ? "Change from this phone" : "Choose from this phone");
+    choose.disabled = !host && !!sendingBackdrop;
+    var progress = $("#backdrop-progress");
+    var fraction = host
+      ? (incomingBackdrop ? incomingBackdrop.fraction() : null)
+      : (sendingBackdrop && sendingBackdrop.sender ? sendingBackdrop.progress : null);
+    progress.hidden = fraction === null;
+    if (fraction !== null) progress.value = fraction;
+    var fit = $("#backdrop-fit");
+    var fade = $("#backdrop-fade");
+    if (document.activeElement !== fit) fit.value = info.fit;
+    if (document.activeElement !== fade) fade.value = String(info.fade);
     var note = $("#backdrop-note");
-    var tiledVideo = backdrop.kind === "video" && backdrop.fit === "tile";
+    var tiledVideo = info.kind === "video" && info.fit === "tile";
     note.hidden = !tiledVideo;
     note.textContent = tiledVideo ? "Tile repeats pictures. A video is fitted to the screen instead." : "";
   }
@@ -4098,11 +4244,210 @@
     backdrop.url = rec ? URL.createObjectURL(rec.blob) : null;
     backdrop.kind = rec ? rec.kind : null;
     backdrop.name = rec ? rec.name : "";
-    renderBackdropSetup();
     paintBackdrop();
+    publishBackdrop();
   }
 
-  var backdropEdits = 0;   // each choose or remove; a slower, older answer is ignored
+  function storeBackdropSettings() {
+    KN.backdrop.saveSettings({ fit: backdrop.fit, fade: backdrop.fade });
+  }
+
+  /* Host only: the changes themselves, whoever asked for them. */
+  function setBackdropFit(value) {
+    if (KN.backdrop.FITS.indexOf(value) < 0) return;
+    backdrop.fit = value;
+    storeBackdropSettings();
+    $("#stage-backdrop").setAttribute("data-fit", value);
+    renderBackdropSetup();
+    publishBackdrop();
+  }
+
+  function setBackdropFade(value) {
+    value = Number(value);
+    if (FADE_CHOICES.indexOf(value) < 0) return;
+    backdrop.fade = value;
+    storeBackdropSettings();
+    $("#stage-backdrop").style.setProperty("--backdrop-fade", value + "s");
+    renderBackdropSetup();
+    publishBackdrop();
+  }
+
+  /** Keep a file and show it. Rejects with "stale" when a newer choice or a
+   * removal overtook it, or with backdrop.js's reasons. */
+  function saveBackdropFile(file) {
+    var edit = ++backdropEdits;
+    backdrop.busy = "Saving…";
+    renderBackdropSetup();
+    return KN.backdrop.saveFile(file).then(function (rec) {
+      if (edit !== backdropEdits) throw new Error("stale");   // replaced or removed meanwhile
+      backdrop.busy = "";
+      setBackdropFile(rec);
+      return rec;
+    }, function (err) {
+      if (edit === backdropEdits) { backdrop.busy = ""; renderBackdropSetup(); }
+      throw err;
+    });
+  }
+
+  /** Off the screen at once; resolves true once the device has let go of the
+   * file, so a reload straight after cannot bring it back. */
+  function removeBackdropFile() {
+    var edit = ++backdropEdits;
+    backdrop.busy = "Removing…";
+    setBackdropFile(null);
+    return KN.backdrop.clearFile().then(function () {
+      if (edit !== backdropEdits) return false;
+      backdrop.busy = "";
+      renderBackdropSetup();
+      return true;
+    });
+  }
+
+  function backdropProblem(code) {
+    return {
+      unsupported: "Choose a picture or a video file.",
+      "too-long": "That video is longer than 10 seconds. Trim it to a short loop and try again.",
+      "too-big": "That file is too big. Videos can be up to 20 MB: record in 1080p or 720p, or trim it.",
+      unreadable: "This phone could not read that file. Try another picture or video.",
+      unplayable: "The host screen cannot play that file. Try a picture, or an MP4 video.",
+      busy: "Someone else is sending a background right now. Try again in a moment.",
+      quota: "The host screen has no room to keep that file. Try a smaller one.",
+      offline: "The connection to the room dropped while sending. Try again.",
+      stalled: "The host screen stopped answering. Try again.",
+      lost: "The host screen lost track of that file. Try again."
+    }[code] || "The background could not be set.";
+  }
+
+  function asFile(blob, name, type) {
+    try { return new File([blob], name, { type: type }); } catch (e) { /* older browsers */ }
+    blob.name = name;
+    return blob;
+  }
+
+  /* ---- host: a co-host's file arriving ---- */
+
+  function dropIncomingBackdrop() {
+    if (!incomingBackdrop) return;
+    incomingBackdrop = null;
+    backdrop.busy = "";
+    renderBackdropSetup();
+  }
+
+  function onBackdropCommand(link, data) {
+    var who = app.guestNames[link.id] || "A co-host";
+    var incoming = incomingBackdrop;
+    function reply(op, extra) {
+      var msg = { type: MSG.BACKDROP, op: op, id: data.id };
+      if (extra) Object.keys(extra).forEach(function (k) { msg[k] = extra[k]; });
+      link.send(msg);
+    }
+    function theirs() { return incoming && incoming.id === data.id && incoming.linkId === link.id; }
+
+    switch (data.op) {
+      case "begin": {
+        var problem = KN.backdrop.checkOffer(data);
+        if (problem) return reply("fail", { reason: problem });
+        if (incoming && incoming.linkId !== link.id && Date.now() - incoming.last < BACKDROP_STALE_MS) {
+          return reply("fail", { reason: "busy" });
+        }
+        incomingBackdrop = KN.backdrop.createReceiver({
+          id: data.id, name: String(data.name || "").slice(0, 80), mime: data.mime, kind: data.kind, size: data.size
+        });
+        incomingBackdrop.linkId = link.id;
+        backdrop.busy = "Receiving from " + who + "…";
+        renderBackdropSetup();
+        toast(who + " is sending a background…");
+        return reply("ready");
+      }
+      case "chunk": {
+        if (!theirs()) return reply("fail", { reason: "lost" });
+        var bad = incoming.add(data.seq, data.data);
+        if (bad) { dropIncomingBackdrop(); return reply("fail", { reason: bad }); }
+        renderBackdropSetup();
+        return reply("ack", { seq: data.seq });
+      }
+      case "end": {
+        if (!theirs()) return reply("fail", { reason: "lost" });
+        incomingBackdrop = null;
+        if (!incoming.complete()) { backdrop.busy = ""; renderBackdropSetup(); return reply("fail", { reason: "lost" }); }
+        var meta = incoming.meta;
+        var blob = incoming.blob();
+        backdrop.busy = "Checking it plays…";
+        renderBackdropSetup();
+        KN.backdrop.probe(blob, meta.kind).then(function (info) {
+          // Some files (WebM recorded in a browser) do not know their length
+          // until played through; the phone measured it before sending, and
+          // the size limit holds regardless.
+          if (meta.kind === "video" && isFinite(info.duration) &&
+              info.duration > KN.backdrop.LIMITS.videoSeconds + 0.5) throw new Error("too-long");
+        }, function (err) {
+          // A screen too busy to answer in time is not a refusal; a decoder
+          // that says no is.
+          if (!err || err.message !== "timeout") throw err;
+        }).then(function () {
+          return saveBackdropFile(asFile(blob, meta.name || (meta.kind === "video" ? "video" : "picture"), meta.mime));
+        }).then(function () {
+          toast("Background from " + who + " is set", "ok");
+          reply("done");
+        }, function (err) {
+          var code = (err && err.message) || "failed";
+          if (code !== "stale") { backdrop.busy = ""; renderBackdropSetup(); }
+          reply("fail", { reason: code === "stale" ? "busy" : code });
+        });
+        return;
+      }
+      case "cancel":
+        if (theirs()) dropIncomingBackdrop();
+        return;
+      case "remove":
+        removeBackdropFile().then(function (done) { if (done) toast(who + " removed the background"); });
+        return;
+      case "set":
+        if (data.fit !== undefined) setBackdropFit(String(data.fit));
+        if (data.fade !== undefined) setBackdropFade(data.fade);
+        return;
+    }
+  }
+
+  /* ---- co-host: sending this phone's file ---- */
+
+  function sendBackdropFromPhone(file) {
+    if (sendingBackdrop) return;
+    var job = { status: "Getting it ready…", progress: 0, sender: null };
+    sendingBackdrop = job;
+    renderBackdropSetup();
+    KN.backdrop.prepare(file).then(function (ready) {
+      if (sendingBackdrop !== job) throw new Error("cancelled");
+      job.sender = KN.backdrop.createSender(ready, function (msg) {
+        msg.type = CMD.BACKDROP;
+        return app.role === "guest" && !!app.net && app.net.send(msg) === true;
+      }, function (fraction) {
+        job.progress = fraction;
+        job.status = "Sending to the screen… " + Math.round(fraction * 100) + "%";
+        if (sendingBackdrop === job) renderBackdropSetup();
+      });
+      job.status = "Sending to the screen… 0%";
+      renderBackdropSetup();
+      return job.sender.start();
+    }).then(function () {
+      if (sendingBackdrop !== job) return;
+      sendingBackdrop = null;
+      renderBackdropSetup();
+      toast("Background set on the host screen", "ok");
+    }, function (err) {
+      if (sendingBackdrop !== job) return;
+      sendingBackdrop = null;
+      renderBackdropSetup();
+      var code = err && err.message;
+      if (code !== "cancelled") toast(backdropProblem(code), "warn");
+    });
+  }
+
+  function stopSendingBackdrop() {
+    var job = sendingBackdrop;
+    sendingBackdrop = null;
+    if (job && job.sender) job.sender.cancel();
+  }
 
   function setupBackdrop() {
     if (!KN.backdrop) return;
@@ -4111,57 +4456,37 @@
     backdrop.fade = saved.fade;
     var fit = $("#backdrop-fit");
     var fade = $("#backdrop-fade");
-    fit.value = backdrop.fit;
-    fade.value = String(backdrop.fade);
-    if (fade.value !== String(backdrop.fade)) fade.value = "3";
-    function store() { KN.backdrop.saveSettings({ fit: backdrop.fit, fade: backdrop.fade }); }
 
     $("#backdrop-choose").addEventListener("click", function () { $("#backdrop-file").click(); });
     $("#backdrop-file").addEventListener("change", function () {
       var file = this.files && this.files[0];
       this.value = "";
       if (!file) return;
-      var edit = ++backdropEdits;
-      $("#backdrop-name").textContent = "Saving…";
-      KN.backdrop.saveFile(file).then(function (rec) {
-        if (edit !== backdropEdits) return;   // replaced or removed meanwhile
-        setBackdropFile(rec);
+      if (app.role === "guest") { sendBackdropFromPhone(file); return; }
+      saveBackdropFile(file).then(function (rec) {
         toast(rec.kept ? "Background set" : "Background set for now. This browser will not keep it after a reload.", rec.kept ? "ok" : "warn");
       }, function (err) {
-        if (edit !== backdropEdits) return;
-        renderBackdropSetup();
         var why = err && err.message;
+        if (why === "stale") return;
         toast(why === "unsupported" ? "Choose a picture or a video file." :
           why === "quota" ? "That file is too big to keep on this device. Try a smaller picture or a shorter video." :
           "The background could not be saved.", "warn");
       });
     });
     $("#backdrop-remove").addEventListener("click", function () {
-      var edit = ++backdropEdits;
-      // Off the screen at once; "removed" only once the device has let go of
-      // the file, so a reload straight after cannot bring it back.
-      setBackdropFile(null);
-      $("#backdrop-name").textContent = "Removing…";
       $("#backdrop-choose").focus();
-      KN.backdrop.clearFile().then(function () {
-        if (edit !== backdropEdits) return;
-        renderBackdropSetup();
-        toast("Background removed");
-      });
+      if (app.role === "guest") { dispatch({ type: CMD.BACKDROP, op: "remove" }); return; }
+      removeBackdropFile().then(function (done) { if (done) toast("Background removed"); });
     });
     fit.addEventListener("change", function () {
-      backdrop.fit = fit.value;
-      store();
-      $("#stage-backdrop").setAttribute("data-fit", backdrop.fit);
-      renderBackdropSetup();
+      if (app.role === "guest") dispatch({ type: CMD.BACKDROP, op: "set", fit: fit.value });
+      else setBackdropFit(fit.value);
     });
     fade.addEventListener("change", function () {
-      backdrop.fade = Number(fade.value) || 0;
-      store();
-      $("#stage-backdrop").style.setProperty("--backdrop-fade", backdrop.fade + "s");
+      if (app.role === "guest") dispatch({ type: CMD.BACKDROP, op: "set", fade: Number(fade.value) || 0 });
+      else setBackdropFade(fade.value);
     });
 
-    renderBackdropSetup();
     paintBackdrop();
     var edit = backdropEdits;
     KN.backdrop.loadFile().then(function (rec) {
@@ -4607,6 +4932,7 @@
     setupYouTubeAccount();
     setupTVPerformance();
     setupSearchKeyboard();
+    setupPanelScroll();
     setupBackdrop();
     setupUpdateUI();
     switchTab("queue");

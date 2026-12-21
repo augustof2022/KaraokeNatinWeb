@@ -135,22 +135,6 @@ let failures = 0;
 
 /* Guests must name themselves before a room lets them in; a deep link puts the
  * gate up on arrival, so every scripted guest types a name first. */
-/* Rooms ask for approval before letting anyone in — see `joinApproval` in
- * js/room.js. A scripted guest therefore arrives in a lobby and is not a guest
- * at all until the host says so, which is exactly the point of the setting, so
- * every test drives the real door rather than switching it off. */
-async function admit(host, name) {
-  await host.click('.tab[data-tab="singers"]');
-  const row = host.locator("#pending .row", { hasText: name });
-  await row.first().waitFor({ timeout: 25000 });
-  await row.first().locator(".row-actions button").first().click();
-  await host.waitForFunction(
-    (n) => (window.KN.app.state.guests || []).some((g) => g.name === n),
-    name,
-    { timeout: 20000 }
-  );
-}
-
 async function passNameGate(page, name) {
   try {
     await page.waitForSelector("#name-gate:not([hidden])", { timeout: 5000 });
@@ -207,9 +191,9 @@ async function main() {
    * an untouched TV screen is precisely the case where autoplay is refused,
    * and it is the normal way a karaoke room runs — the phones do the driving.
    * (A host that clicked "Add" itself has already granted the gesture.) */
-  /* This suite is the one place the door has to be propped open rather than
-   * driven: letting a guest in means clicking on the host, and a click on the
-   * host is exactly the user gesture whose absence this file exists to test.
+  /* Join approval is off by default; this suite keeps it off explicitly.
+   * Letting a guest in means clicking on the host, and a click on the host is
+   * exactly the user gesture whose absence this file exists to test.
    * `evaluate` changes the setting without ever being a gesture. */
   await host.evaluate(() => {
     window.KN.app.state.config.joinApproval = false;

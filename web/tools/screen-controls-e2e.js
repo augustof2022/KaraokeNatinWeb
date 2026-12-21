@@ -57,7 +57,8 @@ async function main() {
       }));
     }, base);
     const page = await context.newPage();
-    page.setDefaultTimeout(10000);
+    // Controls stay up for 10 s of playback before hiding.
+    page.setDefaultTimeout(15000);
     await page.goto(base + "/#/host");
     await page.waitForFunction(() => KN.app.state.player.status === "playing");
     assert.equal(await page.locator("#stage-controls #transport").count(), 1);
@@ -80,11 +81,16 @@ async function main() {
     await page.waitForTimeout(3300);
     assert.equal(await page.locator("#stage-controls").isVisible(), true);
     console.log("  ok   pointer interaction reveals controls and pausing keeps them visible");
+    const resumedAt = Date.now();
     await page.click("#play-btn");
+    await page.waitForTimeout(8000);
+    assert.equal(await page.locator("#stage-controls").isVisible(), true, "controls are still up 8 s after play");
     await page.waitForSelector("#stage-controls.stage-controls-hidden", { state: "attached" });
+    const shownFor = Date.now() - resumedAt;
+    assert.ok(shownFor >= 9500 && shownFor < 13000, "controls hide about 10 s after play, took " + shownFor + " ms");
     await page.waitForTimeout(400);
     assert.equal(await page.locator("#stage-controls").isVisible(), false);
-    console.log("  ok   resuming playback hides even mouse-focused controls again");
+    console.log("  ok   resuming playback hides even mouse-focused controls again, after 10 s");
     await page.locator("#stage").focus();
     await page.waitForSelector("#stage-controls:not(.stage-controls-hidden)");
     await page.keyboard.press("Tab");

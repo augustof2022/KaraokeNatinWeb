@@ -12,6 +12,38 @@ Versions follow [Semantic Versioning](https://semver.org/): **patch** (2.6.10 �
 for fixes, **minor** (2.6 → 2.7) for new features, **major** for changes that break
 existing rooms or saved data.
 
+## [2.8.0] - 2026-12-21
+
+### Added
+- **A co-host can set the screen background from their phone.** In **Setup →
+  Screen background**, a co-host chooses a picture or a short video on their
+  phone and it appears on the host screen. They can also change its size and
+  fade, or remove it. Pictures are scaled down on the phone to at most 1920 px
+  on the long side before sending. Videos can be up to **10 seconds** and
+  **20 MB**: a 10-second clip recorded in 1080p or 720p on most phones fits; 4K
+  clips are refused. The phone shows its progress while sending. The host screen
+  checks it can play the file before replacing the current background, and the
+  phone is told why if it cannot. The file is kept on the host device only.
+- **Scroll buttons on the TV screen.** When the open tab in the side panel (search
+  results, Setup, the queue) is longer than the screen, two round buttons appear
+  at its bottom right that scroll it up or down by most of a screen. They work
+  with a TV remote (press right from the list to reach them, then OK) as well as
+  with a mouse or touch.
+
+### Changed
+- **Fullscreen controls and the Up next row stay up for 10 seconds** after a song
+  starts or the screen is touched, instead of 3.
+- **New rooms let guests straight in.** Join approval is now off by default, so
+  anyone with the code or the QR joins without waiting in a lobby. Switch on
+  **Setup → Join approval** to have guests wait until you let them in. A room
+  that is already open keeps its current setting.
+
+### Fixed
+- **A guest that reloads the page always gets its own place back.** Now and then
+  a phone that rejoined did not learn which guest it was, so it could not see its
+  own songs as its own or vote, until it left and joined again. The host screen
+  now tells each phone who it is with every update.
+
 ## [2.7.0] - 2026-12-20
 
 ### Added

@@ -46,10 +46,15 @@ let failures = 0;
 
 /* Guests must name themselves before a room lets them in; a deep link puts the
  * gate up on arrival, so every scripted guest types a name first. */
-/* Rooms ask for approval before letting anyone in — see `joinApproval` in
- * js/room.js. A scripted guest therefore arrives in a lobby and is not a guest
- * at all until the host says so, which is exactly the point of the setting, so
- * every test drives the real door rather than switching it off. */
+/* Join approval is off by default (see `joinApproval` in js/room.js). This
+ * file tests the door, so the host switches it on in Setup first, and every
+ * guest after that arrives in the lobby until the host lets them in. */
+async function requireApproval(host) {
+  await host.click('.tab[data-tab="config"]');
+  await host.locator("#cfg-approval").check();
+  await host.waitForFunction(() => window.KN.app.state.config.joinApproval === true, null, { timeout: 10000 });
+}
+
 async function admit(host, name) {
   await host.click('.tab[data-tab="singers"]');
   const row = host.locator("#pending .row", { hasText: name });
@@ -140,6 +145,12 @@ async function main() {
 
   const shareUrl = await host.evaluate(() => document.getElementById("share-url").textContent.trim());
   check("share link carries the room code", shareUrl.endsWith("#/r/" + code), shareUrl);
+
+  // ── the door: open by default, and it can be closed ───────────────────────
+  check("a new room lets guests straight in (join approval off by default)",
+    (await host.evaluate(() => window.KN.app.state.config.joinApproval)) === false &&
+    !(await host.locator("#cfg-approval").isChecked()));
+  await requireApproval(host);
 
   // ── guest joins ───────────────────────────────────────────────────────────
   const guest = await newPage();

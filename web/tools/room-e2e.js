@@ -51,10 +51,15 @@ function check(name, ok, extra) {
   if (!ok) failures++;
 }
 
-/* Rooms ask for approval before letting anyone in — see `joinApproval` in
- * js/room.js. A scripted guest therefore arrives in a lobby and is not a guest
- * at all until the host says so, which is exactly the point of the setting, so
- * every test drives the real door rather than switching it off. */
+/* Join approval is off by default (see `joinApproval` in js/room.js). This
+ * file tests the door, so the host switches it on in Setup first, and every
+ * guest after that arrives in the lobby until the host lets them in. */
+async function requireApproval(host) {
+  await host.click('.tab[data-tab="config"]');
+  await host.locator("#cfg-approval").check();
+  await host.waitForFunction(() => window.KN.app.state.config.joinApproval === true, null, { timeout: 10000 });
+}
+
 async function admit(host, name) {
   await host.click('.tab[data-tab="singers"]');
   const row = host.locator("#pending .row", { hasText: name });
@@ -126,6 +131,7 @@ async function main() {
   check("scoring is on, so the Scores tab is offered", await host.locator(".tab-scores").isVisible());
   check("the host can clear the queue", await host.locator("#clear-btn").isVisible());
 
+  await requireApproval(host);
   const alice = await newPage();
   await alice.goto(base + "#/r/" + code);
   await passNameGate(alice, "Alice");
