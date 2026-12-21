@@ -22,6 +22,7 @@ const fs = require("fs");
 const path = require("path");
 const { chromium } = require("playwright");
 const broker = require("./broker");
+const diag = require("./conn-diag");
 
 const ROOT = path.resolve(__dirname, "..");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
@@ -163,6 +164,7 @@ async function main() {
 
   async function newPage() {
     const ctx = await browser.newContext();
+    await diag.track(ctx);
     await ctx.addInitScript(
       ([p]) => { window.KN_BROKERS = [{ host: "127.0.0.1", port: p, path: "/", key: "peerjs" }]; },
       [brokerPort]
@@ -203,7 +205,7 @@ async function main() {
   const guest = await newPage();
   await guest.goto(base + "#/r/" + code);
   await passNameGate(guest, "Remote");
-  await guest.waitForSelector("#conn.conn-ok", { timeout: 30000 });
+  await diag.waitConnected(guest, [host], 30000);
   check("guest connects before the host has been touched", true);
 
   await guest.click('.tab[data-tab="search"]');

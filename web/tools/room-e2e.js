@@ -19,6 +19,7 @@ const fs = require("fs");
 const path = require("path");
 const { chromium } = require("playwright");
 const broker = require("./broker");
+const diag = require("./conn-diag");
 
 const ROOT = path.resolve(__dirname, "..");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
@@ -107,6 +108,7 @@ async function main() {
 
   async function newPage(width) {
     const ctx = await browser.newContext({ viewport: { width: width || 900, height: 800 } });
+    await diag.track(ctx);
     await ctx.addInitScript(
       ([p]) => { window.KN_BROKERS = [{ host: "127.0.0.1", port: p, path: "/", key: "peerjs" }]; },
       [brokerPort]
@@ -135,12 +137,12 @@ async function main() {
   const alice = await newPage();
   await alice.goto(base + "#/r/" + code);
   await passNameGate(alice, "Alice");
-  await alice.waitForSelector("#conn.conn-ok", { timeout: 30000 });
+  await diag.waitConnected(alice, [host], 30000);
 
   const bob = await newPage();
   await bob.goto(base + "#/r/" + code);
   await passNameGate(bob, "Bob");
-  await bob.waitForSelector("#conn.conn-ok", { timeout: 30000 });
+  await diag.waitConnected(bob, [host, alice], 30000);
 
   /* ── the door ─────────────────────────────────────────────────────────── */
   check("an arrival is held in the lobby, not in the room", await alice.locator("#lobby-wait").isVisible());

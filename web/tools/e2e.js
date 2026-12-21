@@ -16,6 +16,7 @@ const fs = require("fs");
 const path = require("path");
 const { chromium } = require("playwright");
 const broker = require("./broker");
+const diag = require("./conn-diag");
 
 const ROOT = path.resolve(__dirname, "..");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
@@ -95,6 +96,7 @@ async function main() {
 
   async function newPage() {
     const ctx = await browser.newContext();
+    await diag.track(ctx);
     // Point the app at the local broker, and keep every external request off
     // the wire: YouTube's API is blocked (tests the degraded path) and search
     // is answered with a fixture.
@@ -156,7 +158,7 @@ async function main() {
   const guest = await newPage();
   await guest.goto(base + "#/r/" + code);
   await passNameGate(guest, "Guest One");
-  await guest.waitForSelector("#conn.conn-ok", { timeout: 30000 });
+  await diag.waitConnected(guest, [host], 30000);
   check("guest connects to the host over WebRTC", true);
 
   // Connected is not the same as admitted any more.

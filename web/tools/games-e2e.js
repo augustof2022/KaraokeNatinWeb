@@ -20,6 +20,7 @@ const fs = require("fs");
 const path = require("path");
 const { chromium } = require("playwright");
 const broker = require("./broker");
+const diag = require("./conn-diag");
 
 const ROOT = path.resolve(__dirname, "..");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
@@ -148,6 +149,7 @@ async function main() {
 
   async function newPage(width) {
     const ctx = await browser.newContext({ viewport: { width: width || 420, height: 900 } });
+    await diag.track(ctx);
     await ctx.addInitScript(
       ([p]) => { window.KN_BROKERS = [{ host: "127.0.0.1", port: p, path: "/", key: "peerjs" }]; },
       [brokerPort]
@@ -205,7 +207,7 @@ async function main() {
   const guest = await newPage();
   await guest.goto(base + "#/r/" + code);
   await passNameGate(guest, "Maria");
-  await guest.waitForSelector("#conn.conn-ok", { timeout: 30000 });
+  await diag.waitConnected(guest, [host], 30000);
   await joined(host, "Maria");
   await guest.waitForSelector("#lobby-wait", { state: "hidden", timeout: 20000 });
 
@@ -417,7 +419,7 @@ async function main() {
   const phone = await newPage(390);
   await phone.goto(base + "#/r/" + code);
   await passNameGate(phone, "Bea");
-  await phone.waitForSelector("#conn.conn-ok", { timeout: 30000 });
+  await diag.waitConnected(phone, [host, guest], 30000);
   await joined(host, "Bea");
   await phone.waitForSelector("#lobby-wait", { state: "hidden", timeout: 20000 });
   await phone.click('.tab[data-tab="games"]');

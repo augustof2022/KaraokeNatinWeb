@@ -24,6 +24,7 @@ const fs = require("fs");
 const path = require("path");
 const { chromium } = require("playwright");
 const broker = require("./broker");
+const diag = require("./conn-diag");
 
 const ROOT = path.resolve(__dirname, "..");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
@@ -93,6 +94,7 @@ async function main() {
 
   async function newPage() {
     const ctx = await browser.newContext();
+    await diag.track(ctx);
     await ctx.addInitScript(
       ([p]) => {
         window.KN_BROKERS = [{ host: "127.0.0.1", port: p, path: "/", key: "peerjs" }];
@@ -151,7 +153,7 @@ async function main() {
   const guest = await newPage();
   await guest.goto(base + "#/r/" + code);
   await passNameGate(guest, "Wanderer");
-  await guest.waitForSelector("#conn.conn-ok", { timeout: 30000 });
+  await diag.waitConnected(guest, [host], 30000);
   await joined(host, "Wanderer");
   await host.waitForFunction(() => document.querySelector("#guest-count").textContent === "1", null, { timeout: 15000 });
   check("a guest joins the room to begin with", true);

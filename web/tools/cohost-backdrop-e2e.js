@@ -20,6 +20,7 @@ const path = require("path");
 const assert = require("assert/strict");
 const { chromium } = require("playwright");
 const broker = require("./broker");
+const diag = require("./conn-diag");
 
 const ROOT = path.resolve(__dirname, "..");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
@@ -78,6 +79,7 @@ async function main() {
 
   async function newPage(width, height) {
     const ctx = await browser.newContext({ viewport: { width, height }, serviceWorkers: "block" });
+    await diag.track(ctx);
     await ctx.addInitScript(([p]) => {
       window.KN_BROKERS = [{ host: "127.0.0.1", port: p, path: "/", key: "peerjs" }];
       try { localStorage.setItem("kn:curfew", JSON.stringify({ day: new Date().toDateString(), shown: true })); } catch (e) { /* none */ }
@@ -103,7 +105,7 @@ async function main() {
     await phone.waitForSelector("#name-gate:not([hidden])");
     await phone.fill("#name-gate-input", "Maria");
     await phone.click("#name-gate-form button[type=submit]");
-    await phone.waitForSelector("#conn.conn-ok", { timeout: 30000 });
+    await diag.waitConnected(phone, [host], 30000);
     await host.waitForFunction(() => (KN.app.state.guests || []).some((g) => g.name === "Maria"));
     assert.equal(await phone.locator("#lobby-wait").isVisible(), false, "no lobby to wait in");
     assert.equal(await host.locator("#pending .row").count(), 0, "nobody waits at the door");
