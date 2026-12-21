@@ -321,6 +321,13 @@ async function main() {
   const boardAfterSkip = await host.evaluate(() => document.querySelectorAll("#board .board-row").length);
   check("and never reaches the leaderboard", boardAfterSkip === 1, String(boardAfterSkip));
 
+  /* By default the TV's own volume is the only one: the player sits at full
+   * and the room has no slider. The room's slider is an option in Setup. */
+  check("the player plays at full volume by default", await host.evaluate(() => window.__player.getVolume()) === 100);
+  check("with no room volume slider", !(await host.locator("#vol").isVisible()));
+  await host.evaluate(() => { const box = document.getElementById("cfg-device-volume"); box.checked = false; box.dispatchEvent(new Event("change", { bubbles: true })); });
+  await host.waitForSelector("#vol", { state: "visible", timeout: 10000 });
+
   // Volume and mute route through to the player object.
   await host.evaluate(() => {
     const v = document.querySelector("#vol");

@@ -34,6 +34,12 @@
     "volume-on":
       '<path d="M4 9.3h3.3L12 5.4v13.2L7.3 14.7H4z" fill="currentColor" stroke-linejoin="round" />' +
       '<path d="M15.8 9.4a3.9 3.9 0 0 1 0 5.2" /><path d="M18.4 6.7a7.6 7.6 0 0 1 0 10.6" />',
+    // Hide: an eye with a stroke through it.
+    "eye-off":
+      '<path d="M3.5 3.5l17 17" />' +
+      '<path d="M10.2 5.3A9.6 9.6 0 0 1 12 5.1c4.9 0 8.4 4.1 9.4 6.9-.4 1.2-1.3 2.6-2.5 3.9" />' +
+      '<path d="M6.7 6.8C4.7 8.1 3.2 10.1 2.6 12c1 2.8 4.5 6.9 9.4 6.9 1.9 0 3.5-.6 4.9-1.5" />' +
+      '<path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />',
     "volume-off":
       '<path d="M4 9.3h3.3L12 5.4v13.2L7.3 14.7H4z" fill="currentColor" stroke-linejoin="round" />' +
       '<path d="M16.2 9.8l5 4.4M21.2 9.8l-5 4.4" />',

@@ -12,6 +12,35 @@ Versions follow [Semantic Versioning](https://semver.org/): **patch** (2.6.10 â†
 for fixes, **minor** (2.6 â†’ 2.7) for new features, **major** for changes that break
 existing rooms or saved data.
 
+## [2.9.0] - 2026-12-21
+
+### Added
+- **Hide the fullscreen controls yourself.** A new button with a crossed-out eye,
+  next to the exit-fullscreen button, puts away the controls and the Up next
+  row at once. They then stay away when the mouse moves or a key is pressed,
+  until you bring them back.
+- **Two round toggles in fullscreen.** A faint round button at the top centre
+  shows or hides the Up next row, and one at the bottom centre shows or hides
+  the controls. They never hide in fullscreen, and a TV remote reaches them
+  once everything else is hidden.
+- **"Use the TV's volume" in Setup, on by default.** Songs play at full volume,
+  so the TV's (or phone's) own volume buttons are the only volume: at the
+  device's maximum, the song is at its maximum. The room's volume slider is
+  hidden; mute stays. Turn the setting off to get the slider back, so phones
+  can change the volume. A web page cannot read or change the device's own
+  volume, so this is how the two stop disagreeing. At 10 PM the room now asks
+  for the TV to be turned down instead of lowering its own volume, unless the
+  setting is off.
+
+### Changed
+- **Song titles are readable again.** In search results, the queue and the
+  library, the star, + and Add buttons now sit on their own line under the
+  title and channel, and a title can take up to three lines instead of being
+  cut short on one. The song playing now can take two lines.
+- **Fullscreen controls hide after 10 seconds when paused too**, not only while
+  a song plays. They also hide when a TV remote has left focus on them; focus
+  then moves to the round toggle, so one press of OK brings them back.
+
 ## [2.8.0] - 2026-12-21
 
 ### Added

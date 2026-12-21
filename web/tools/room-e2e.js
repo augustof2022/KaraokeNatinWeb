@@ -285,7 +285,41 @@ async function main() {
     [brokerPort]
   );
   await lateCtx.route(/youtube\.com|ytimg\.com/, (r) => r.abort());
-  const late = await lateCtx.newPage();
+  const lateAsk = await lateCtx.newPage();
+  await lateAsk.goto(base + "#/host");
+  await lateAsk.waitForSelector("#view-room:not([hidden])");
+
+  /* With the TV's volume in charge (the default) the room has no volume of
+   * its own to lower and cannot reach the TV's, so it asks instead. */
+  await lateAsk.waitForSelector("#curfew:not([hidden])", { timeout: 15000 });
+  const askText = await lateAsk.textContent("#curfew-text");
+  check(
+    "10pm asks for the TV to be turned down when the TV's volume is in charge",
+    /10:00PM/.test(askText) && /NEIGHBORS/.test(askText) && /TV volume down/.test(askText),
+    askText
+  );
+  await lateAsk.waitForTimeout(4500);
+  const stillFull = await lateAsk.evaluate(() => window.KN.app.state.player.volume);
+  check("and leaves the player at full volume", stillFull === 100, String(stillFull));
+  await lateAsk.close();
+
+  /* With the room's own slider in charge it turns that down itself. A new
+   * browser profile, so this evening's warning has not been given yet. */
+  const late2Ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await diag.track(late2Ctx);
+  await late2Ctx.addInitScript(
+    ([p]) => {
+      window.KN_BROKERS = [{ host: "127.0.0.1", port: p, path: "/", key: "peerjs" }];
+      Date.prototype.getHours = function () { return 22; };
+      if (!sessionStorage.getItem("seeded")) {
+        sessionStorage.setItem("seeded", "1");
+        localStorage.setItem("kn:host", JSON.stringify({ at: Date.now(), code: "LATE22", queue: [], config: { deviceVolume: false } }));
+      }
+    },
+    [brokerPort]
+  );
+  await late2Ctx.route(/youtube\.com|ytimg\.com/, (r) => r.abort());
+  const late = await late2Ctx.newPage();
   await late.goto(base + "#/host");
   await late.waitForSelector("#view-room:not([hidden])");
 
