@@ -78,7 +78,13 @@
       /* Search mode for every phone in the room. On: karaoke tracks only (the
        * query is biased towards karaoke and music videos are filtered out).
        * Off: plain YouTube search, anything that can play in the embed. */
-      karaokeOnly: true
+      karaokeOnly: true,
+      /* On: the player always plays at full volume, so the TV's (or phone's)
+       * own volume buttons are the only volume there is — at the device's
+       * maximum the song is at its maximum. A web page cannot read or set the
+       * device's volume, so this is the only way to stop the two disagreeing.
+       * Off: the room's own volume slider comes back, for phones to use. */
+      deviceVolume: true
     };
   }
 
@@ -105,7 +111,7 @@
       guests: [],              // [{ id, name, cohost }]
       cohosts: {},             // guest id -> true; a co-host can do host things
       hostName: "Host",
-      player: { status: "idle", time: 0, duration: 0, volume: 80, muted: false },
+      player: { status: "idle", time: 0, duration: 0, volume: 100, muted: false },
       config: defaultConfig(),
       scores: [],              // [{ name, score, title, at }] newest first
       lastScore: null,         // the one being celebrated on the stage, or null

@@ -121,8 +121,18 @@ async function main() {
     assert.equal(await page.evaluate(() => document.activeElement.textContent.indexOf("Playing now") >= 0), true, "left reaches the start of the strip");
     await page.keyboard.press("ArrowRight");
     assert.equal(await page.evaluate(() => document.activeElement.textContent.indexOf("First in line") >= 0), true, "right moves along the strip");
-    await page.waitForTimeout(10500);
-    assert.equal(await page.locator("#fs-queue").evaluate((n) => n.classList.contains("stage-controls-hidden")), false, "a remote-focused strip does not hide under the user");
+    // Left alone for 10 s, the strip goes too, focus or no focus: focus waits
+    // on its round toggle, so one press of OK brings the row straight back.
+    await page.waitForSelector("#fs-queue.stage-controls-hidden", { state: "attached", timeout: 15000 });
+    assert.equal(await page.evaluate(() => document.activeElement.id), "fs-toggle-top", "focus moves to the strip's toggle as the strip hides");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#fs-queue:not(.stage-controls-hidden)");
+    assert.equal(await page.locator("#stage-controls").evaluate((n) => n.classList.contains("stage-controls-hidden")), true, "the top toggle brings back only the top row");
+    await page.keyboard.press("ArrowUp");
+    assert.equal(await page.evaluate(() => document.activeElement.classList.contains("fs-queue-item")), true, "up from the toggle reaches the strip");
+    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await page.evaluate(() => document.activeElement.textContent.indexOf("First in line") >= 0), true, "and moves along it again");
     // Focus survives a room update that rebuilds the strip.
     await page.evaluate(() => { KN.app.state.queue.push({ sid: "dd", id: "ddxxxxxxxxx", title: "Late arrival", addedBy: "Di", duration: 100 });
       document.getElementById("cfg-sounds").click();   // any room change re-renders
@@ -132,6 +142,7 @@ async function main() {
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => KN.app.state.now.title === "First in line");
     console.log("  ok   arrow keys reveal fullscreen controls, move between them and the strip, and Enter plays a song");
+    console.log("  ok   a focused strip still hides after 10 s, leaving focus on its toggle, which brings it back");
 
     await page.evaluate(() => document.exitFullscreen());
     await page.waitForFunction(() => !document.body.classList.contains("stage-fullscreen"));

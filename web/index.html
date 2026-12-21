@@ -31,7 +31,7 @@
       } catch (e) { /* private mode — fall back to the system preference */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/app.css?v=2.8.0" />
+  <link rel="stylesheet" href="css/app.css?v=2.9.0" />
 </head>
 
 <body>
@@ -608,6 +608,13 @@
             <ol id="fs-queue-list" class="fs-queue-list" data-dpad-row></ol>
           </nav>
 
+          <!-- Fullscreen only, and never hidden there: faint round buttons that
+               bring back (or put away) the Up next row and the controls. -->
+          <button id="fs-toggle-top" class="fs-toggle fs-toggle-top" type="button" data-dpad-last
+                  aria-controls="fs-queue" aria-expanded="true" title="Hide Up next" aria-label="Hide Up next" data-icon="chevron-up" hidden></button>
+          <button id="fs-toggle-bottom" class="fs-toggle fs-toggle-bottom" type="button" data-dpad-last
+                  aria-controls="stage-controls" aria-expanded="true" title="Hide the controls" aria-label="Hide the controls" data-icon="chevron-down"></button>
+
           <!-- The QR sits on the right below YouTube's top menu row and also
                lets clicks pass through. Playback controls live below. -->
           <div class="fs-sidebar">
@@ -627,6 +634,7 @@
         <div id="stage-controls-home" class="host-only">
           <div id="stage-controls" class="stage-controls" role="group" aria-label="Screen controls">
             <div id="stage-transport-slot" class="stage-transport-slot"></div>
+            <button id="hide-controls-btn" class="fs-btn fs-hide-btn" type="button" title="Hide controls" aria-label="Hide controls" data-icon="eye-off"></button>
             <button id="fs-btn" class="fs-btn" title="Fullscreen" aria-label="Toggle fullscreen"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" class="i" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V5.6A1.6 1.6 0 0 1 5.6 4H9" /><path d="M15 4h3.4A1.6 1.6 0 0 1 20 5.6V9" /><path d="M20 15v3.4a1.6 1.6 0 0 1-1.6 1.6H15" /><path d="M9 20H5.6A1.6 1.6 0 0 1 4 18.4V15" /></svg></button>
           </div>
         </div>
@@ -646,7 +654,7 @@
             <button id="skip-btn" class="icon-btn big" title="Skip song" aria-label="Skip song"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" class="i" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.2v13.6L15 12z" fill="currentColor" /><path d="M18.5 5v14" /></svg></button>
             <div class="volgroup">
               <button id="mute-btn" class="vol-icon" title="Mute" aria-pressed="false" aria-label="Mute"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" class="i" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.3h3.3L12 5.4v13.2L7.3 14.7H4z" fill="currentColor" stroke-linejoin="round" /><path d="M15.8 9.4a3.9 3.9 0 0 1 0 5.2" /><path d="M18.4 6.7a7.6 7.6 0 0 1 0 10.6" /></svg></button>
-              <input id="vol" type="range" min="0" max="100" value="80" aria-label="Volume" />
+              <input id="vol" type="range" min="0" max="100" value="100" aria-label="Volume" />
             </div>
           </div>
         </div>
@@ -880,6 +888,15 @@
                 </span>
               </label>
               <label class="cfg">
+                <input type="checkbox" id="cfg-device-volume" />
+                <span class="cfg-text">
+                  <strong>Use the TV’s volume</strong>
+                  <em>Songs play at full volume and the TV’s own volume buttons set how loud
+                      they are. Turn off to get the room’s volume slider back, so phones can
+                      change it.</em>
+                </span>
+              </label>
+              <label class="cfg">
                 <input type="checkbox" id="cfg-sounds" />
                 <span class="cfg-text">
                   <strong>Room sounds</strong>
@@ -932,22 +949,22 @@
 
   <div id="toasts" class="toasts" aria-live="polite"></div>
 
-  <script src="js/icons.js?v=2.8.0"></script>
-  <script src="js/sound.js?v=2.8.0"></script>
-  <script src="js/fx.js?v=2.8.0"></script>
-  <script src="js/stats.js?v=2.8.0"></script>
-  <script src="js/games.js?v=2.8.0"></script>
-  <script src="js/qr.js?v=2.8.0"></script>
-  <script src="js/connection-config.js?v=2.8.0"></script>
-  <script src="js/peer.js?v=2.8.0"></script>
-  <script src="js/search.js?v=2.8.0"></script>
-  <script src="js/library.js?v=2.8.0"></script>
-  <script src="js/room.js?v=2.8.0"></script>
-  <script src="js/player.js?v=2.8.0"></script>
-  <script src="js/embed.js?v=2.8.0"></script>
-  <script src="js/dpad.js?v=2.8.0"></script>
-  <script src="js/osk.js?v=2.8.0"></script>
-  <script src="js/backdrop.js?v=2.8.0"></script>
-  <script src="js/app.js?v=2.8.0"></script>
+  <script src="js/icons.js?v=2.9.0"></script>
+  <script src="js/sound.js?v=2.9.0"></script>
+  <script src="js/fx.js?v=2.9.0"></script>
+  <script src="js/stats.js?v=2.9.0"></script>
+  <script src="js/games.js?v=2.9.0"></script>
+  <script src="js/qr.js?v=2.9.0"></script>
+  <script src="js/connection-config.js?v=2.9.0"></script>
+  <script src="js/peer.js?v=2.9.0"></script>
+  <script src="js/search.js?v=2.9.0"></script>
+  <script src="js/library.js?v=2.9.0"></script>
+  <script src="js/room.js?v=2.9.0"></script>
+  <script src="js/player.js?v=2.9.0"></script>
+  <script src="js/embed.js?v=2.9.0"></script>
+  <script src="js/dpad.js?v=2.9.0"></script>
+  <script src="js/osk.js?v=2.9.0"></script>
+  <script src="js/backdrop.js?v=2.9.0"></script>
+  <script src="js/app.js?v=2.9.0"></script>
 </body>
 </html>

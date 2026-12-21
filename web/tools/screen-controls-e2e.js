@@ -80,7 +80,7 @@ async function main() {
     await page.evaluate(() => KN.app.player.pause());
     await page.waitForTimeout(3300);
     assert.equal(await page.locator("#stage-controls").isVisible(), true);
-    console.log("  ok   pointer interaction reveals controls and pausing keeps them visible");
+    console.log("  ok   pointer interaction reveals controls, and they are still up 3 s after a pause");
     const resumedAt = Date.now();
     await page.click("#play-btn");
     await page.waitForTimeout(8000);
@@ -104,6 +104,7 @@ async function main() {
     await page.waitForSelector("#stage-controls:not(.stage-controls-hidden)");
     console.log("  ok   touching the screen reveals controls");
     await page.evaluate(() => KN.app.player.pause());
+    const pausedAt = Date.now();
     const fullscreenStage = await page.locator("#stage").boundingBox();
     const join = await page.locator("#fs-join").boundingBox();
     assert.ok(join && join.x > fullscreenStage.x + fullscreenStage.width / 2, "room QR stays on the right");
@@ -112,6 +113,50 @@ async function main() {
     assert.equal(await page.locator("#fs-join").evaluate((n) => getComputedStyle(n).pointerEvents), "none");
     assert.equal(await page.locator("#fs-join").evaluate((n) => { const r=n.getBoundingClientRect(); return n.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), false, "QR does not intercept player clicks");
     assert.equal(await page.locator("#qr-fs").isVisible(), true);
+
+    /* Paused is no reason to keep a bar across the screen: paused is when the
+     * background picture shows, and it should be seen. */
+    await page.waitForSelector("#stage-controls.stage-controls-hidden", { state: "attached" });
+    const pausedFor = Date.now() - pausedAt;
+    assert.ok(pausedFor >= 9500 && pausedFor < 13000, "paused controls hide about 10 s after the pause, took " + pausedFor + " ms");
+    console.log("  ok   controls hide after 10 s while paused, too");
+
+    // The round toggles stay, and bring back what they name.
+    assert.equal(await page.locator("#fs-toggle-bottom").isVisible(), true, "the bottom toggle stays on screen");
+    assert.equal(await page.locator("#fs-toggle-top").isVisible(), false, "with nothing up next there is no top row to toggle");
+    const toggle = await page.locator("#fs-toggle-bottom").boundingBox();
+    const shownBar = await page.locator("#stage-controls").evaluate((n) => {
+      n.classList.remove("stage-controls-hidden"); const r = n.getBoundingClientRect(); n.classList.add("stage-controls-hidden"); return { top: r.top, bottom: r.bottom };
+    });
+    assert.ok(toggle.y >= shownBar.bottom, "the bottom toggle sits under the controls, not on them");
+    assert.ok(Math.abs(toggle.x + toggle.width / 2 - 640) < 2, "and in the middle");
+    await page.click("#fs-toggle-bottom");
+    await page.waitForSelector("#stage-controls:not(.stage-controls-hidden)");
+    assert.equal(await page.locator("#fs-toggle-bottom").getAttribute("aria-expanded"), "true");
+    console.log("  ok   the round toggle at the bottom stays on screen and brings the controls back");
+
+    // The hide button: everything away now, and kept away until a toggle.
+    assert.equal(await page.locator("#hide-controls-btn").isVisible(), true, "fullscreen controls offer a hide button");
+    await page.click("#hide-controls-btn");
+    await page.waitForSelector("#stage-controls.stage-controls-hidden", { state: "attached" });
+    await page.mouse.move(400, 300);
+    await page.mouse.move(700, 340);
+    await page.mouse.click(700, 340);
+    await page.waitForTimeout(600);
+    assert.equal(await page.locator("#stage-controls").evaluate((n) => n.classList.contains("stage-controls-hidden")), true, "hidden by hand, the mouse does not bring them back");
+    assert.equal(await page.locator("#fs-toggle-bottom").isVisible(), true);
+    // A remote finds the toggle, the only thing left, and OK brings the bar back.
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "fs-toggle-bottom", "the remote lands on the toggle");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#stage-controls:not(.stage-controls-hidden)");
+    // And the toggle puts it away again.
+    await page.click("#fs-toggle-bottom");
+    await page.waitForSelector("#stage-controls.stage-controls-hidden", { state: "attached" });
+    await page.click("#fs-toggle-bottom");
+    await page.waitForSelector("#stage-controls:not(.stage-controls-hidden)");
+    console.log("  ok   the hide button clears the screen until a round toggle brings the controls back");
+
     // Chromium on CI cannot resize its window while it is fullscreen.
     await page.evaluate(() => document.exitFullscreen());
     await page.waitForFunction(() => !document.fullscreenElement);
@@ -133,6 +178,23 @@ async function main() {
     await page.waitForFunction(() => !document.fullscreenElement);
     await page.waitForSelector("#stage-controls-home #stage-controls");
     assert.equal(await page.locator("#stage-controls-home #stage-controls").count(), 1);
+
+    /* One volume, the device's: the player plays at full and there is no room
+     * slider to disagree with the TV. Switching it off brings the slider
+     * back, and the slider back into charge. */
+    assert.equal(await page.evaluate(() => KN.app.player.volume()), 100, "the player plays at full volume");
+    assert.equal(await page.locator("#vol").isVisible(), false, "no room volume slider by default");
+    assert.equal(await page.locator("#mute-btn").isVisible(), true, "mute is still there");
+    await page.click('.tab[data-tab="config"]');
+    assert.equal(await page.locator("#cfg-device-volume").isChecked(), true, "Use the TV's volume is on by default");
+    await page.locator("#cfg-device-volume").uncheck();
+    await page.waitForSelector("#vol", { state: "visible" });
+    await page.evaluate(() => { const v = document.getElementById("vol"); v.value = "40"; v.dispatchEvent(new Event("input", { bubbles: true })); });
+    await page.waitForFunction(() => KN.app.player.volume() === 40);
+    await page.locator("#cfg-device-volume").check();
+    await page.waitForFunction(() => KN.app.player.volume() === 100);
+    assert.equal(await page.locator("#vol").isVisible(), false);
+    console.log("  ok   songs play at full volume so the TV's own volume is the only one; the room slider is an option");
     await page.evaluate(() => KN.app.player.play());
     await page.click("#leave-btn"); await page.click("#leave-room-close");
     await page.waitForSelector("#view-home:not([hidden])");

@@ -108,7 +108,8 @@ async function main() {
           { sid: "queued-two", id: "ccccccccccc", title: "Another queued song", duration: 213, addedBy: "Host" }
         ],
         scores: [{ name: "Host", score: 90, title: "Earlier song", at: Date.now(), band: "good" }],
-        config: { joinApproval: false, sounds: false, scoring: true, leaderboard: true, maxRun: false }
+        // The room's own volume slider, so YouTube's volume has something to sync to.
+        config: { joinApproval: false, sounds: false, scoring: true, leaderboard: true, maxRun: false, deviceVolume: false }
       }));
       // Avoid a time-of-day curfew popup interfering with a real-clock test.
       const today = new Date();

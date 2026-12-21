@@ -13,7 +13,10 @@
  *
  * Mark a container `data-dpad-row` to keep left/right inside it, and a
  * column `data-dpad-group` to keep up/down inside it while it has somewhere
- * to go.
+ * to go. Mark a control `data-dpad-last` to make it a last resort: it is only
+ * chosen when nothing else lies in that direction (the round toggles that
+ * bring back hidden fullscreen controls, which must not stand between the
+ * controls and the up-next strip, but must be reachable once both are gone).
  *
  * Native behaviour is kept wherever a control already owns an arrow key: a
  * slider takes left/right to change its value, a text field takes left/right
@@ -192,14 +195,18 @@
     if (!list.length) return null;
     var current = doc.activeElement;
     var target;
+    var first = list.filter(function (node) { return !node.hasAttribute("data-dpad-last"); });
     if (!current || current === doc.body || !root.contains(current) || list.indexOf(current) < 0) {
-      target = home(root, list);
+      target = home(root, first.length ? first : list);
     } else {
       // A row (the up-next strip, the tab bar) keeps left and right to itself
       // and stops at its ends, as a TV app's rows do; up and down leave it.
       var row = (dir === "left" || dir === "right") && current.closest("[data-dpad-row]");
-      if (row) list = list.filter(function (node) { return row.contains(node); });
-      target = nearest(current, list, dir);
+      if (row) {
+        list = list.filter(function (node) { return row.contains(node); });
+        first = first.filter(function (node) { return row.contains(node); });
+      }
+      target = nearest(current, first, dir) || nearest(current, list, dir);
       // Coming into a row from above or below lands on its selected item (the
       // open tab), not whichever item happened to sit closest.
       var into = target && !row && target.closest("[data-dpad-row]");

@@ -256,7 +256,7 @@
       .then(function (p) {
         if (!currentPlayer()) { if (p) destroyPlayer(p); return; }
         app.player = p;
-        p.volume(app.state.player.volume);
+        p.volume(playerVolume());
         p.mute(app.state.player.muted);
 
         p.on("ended", function () { if (currentPlayer()) songFinished(); });
@@ -386,9 +386,15 @@
       var volume = app.player.volume();
       var muted = app.player.mute();
       var soundChanged = false;
-      if (typeof volume === "number" && isFinite(volume) && volume !== app.state.player.volume) {
-        app.state.player.volume = volume;
-        soundChanged = true;
+      if (typeof volume === "number" && isFinite(volume)) {
+        // With the device's volume in charge the player stays at full, even
+        // if YouTube's own control was nudged.
+        if (deviceVolume()) {
+          if (volume !== 100) app.player.volume(100);
+        } else if (volume !== app.state.player.volume) {
+          app.state.player.volume = volume;
+          soundChanged = true;
+        }
       }
       if (typeof muted === "boolean" && muted !== app.state.player.muted) {
         app.state.player.muted = muted;
@@ -559,7 +565,7 @@
       case CMD.VOLUME: {
         var v = Math.max(0, Math.min(100, Math.round(Number(cmd.v) || 0)));
         s.player.volume = v;
-        if (app.player) app.player.volume(v);
+        if (app.player) app.player.volume(playerVolume());
         break;
       }
       case CMD.MUTE:
@@ -569,6 +575,7 @@
       case CMD.CONFIG: {
         var was = s.config;
         s.config = R.sanitizeConfig(cmd.config);
+        if (app.player && s.config.deviceVolume !== was.deviceVolume) app.player.volume(playerVolume());
         // Turning the cap on is only meaningful if it acts on the queue that
         // is already there, not just on whatever is added next.
         if (s.config.maxRun && !was.maxRun) R.rebalance(s);
@@ -1835,6 +1842,9 @@
     var target = on ? $("#stage") : $("#stage-controls-home");
     var focused = controls.contains(document.activeElement) ? document.activeElement : null;
     if (controls.parentNode !== target) target.appendChild(controls);
+    // The round toggles come after the controls in Tab order: they are the
+    // way back to the controls, not the way to them.
+    if (on) ["#fs-toggle-top", "#fs-toggle-bottom"].forEach(function (id) { target.appendChild($(id)); });
     KN.setIcon(btn, on ? "fullscreen-exit" : "fullscreen");
     btn.title = on ? "Exit fullscreen" : "Fullscreen";
     btn.setAttribute("aria-label", btn.title);
@@ -1843,41 +1853,128 @@
     if (focused) focused.focus();
   }
 
-  /* How long fullscreen controls and the up-next row stay up once a song is
-   * playing and nobody is touching them. Long enough to read the queue and
-   * reach a button with a TV remote. */
+  /* How long the fullscreen trays — the controls along the bottom and the
+   * up-next row along the top — stay up once nobody is touching them, playing
+   * or paused. Long enough to read the queue and reach a button with a TV
+   * remote; after that the screen belongs to the song (or the background). */
   var STAGE_CONTROLS_HIDE_MS = 10000;
   var stageControlsTimer = null;
   var stageControlsStatus = null;
-  var stageControlsKeyboard = false;
   var stageControlsPressed = false;
+  var stageHidden = { top: false, bottom: false };
+  /* Set once someone puts a tray away themselves, with the hide button or a
+   * round toggle. From then until fullscreen ends, moving the mouse or pressing
+   * a key no longer brings the trays back — only the toggles do. A screen
+   * that someone has just cleared should stay clear. */
+  var stageByHand = false;
 
-  function setStageControlsHidden(hidden) {
-    // The fullscreen up-next strip comes and goes with the controls.
-    [$("#stage-controls"), $("#fs-queue")].forEach(function (node) {
-      if (!node) return;
+  function stageTray(part) { return part === "top" ? $("#fs-queue") : $("#stage-controls"); }
+  function stageToggle(part) { return part === "top" ? $("#fs-toggle-top") : $("#fs-toggle-bottom"); }
+  function isStageToggle(node) { return !!(node && node.closest && node.closest(".fs-toggle")); }
+
+  function stageFullscreenHost() {
+    return document.body.classList.contains("stage-fullscreen") && app.role === "host" && !!app.state;
+  }
+
+  function setStagePartHidden(part, hidden) {
+    var node = stageTray(part);
+    stageHidden[part] = hidden;
+    if (node) {
+      // Focus inside a tray that is going away moves to that tray's toggle, so
+      // the next remote press brings it straight back rather than landing
+      // nowhere. Moved before `inert`, which would simply drop it.
+      if (hidden && node.contains(document.activeElement)) {
+        var toggle = stageToggle(part);
+        if (toggle && !toggle.hidden) {
+          try { toggle.focus({ preventScroll: true }); } catch (e) { toggle.focus(); }
+        }
+      }
       node.classList.toggle("stage-controls-hidden", hidden);
       node.inert = hidden;
       node.setAttribute("aria-hidden", String(hidden));
-    });
+    }
+    syncStageToggles();
   }
 
-  function showStageControls() {
+  function setStageControlsHidden(hidden) {
+    setStagePartHidden("top", hidden);
+    setStagePartHidden("bottom", hidden);
+  }
+
+  /** Point each round toggle the right way, and keep the top one just under
+   *  the up-next row while that is showing. */
+  function syncStageToggles() {
+    var strip = $("#fs-queue");
+    var top = $("#fs-toggle-top");
+    var bottom = $("#fs-toggle-bottom");
+    if (top) {
+      // With nothing up next there is no row to bring back.
+      var noStrip = !strip || strip.hidden;
+      if (noStrip && document.activeElement === top && bottom) bottom.focus();
+      top.hidden = noStrip;
+    }
+    [["top", top, "Up next"], ["bottom", bottom, "the controls"]].forEach(function (t) {
+      var node = t[1];
+      if (!node) return;
+      var shown = !stageHidden[t[0]];
+      var label = (shown ? "Hide " : "Show ") + t[2];
+      node.title = label;
+      node.setAttribute("aria-label", label);
+      node.setAttribute("aria-expanded", String(shown));
+      node.classList.toggle("open", shown);
+      KN.setIcon(node, (t[0] === "top") === shown ? "chevron-up" : "chevron-down");
+    });
+    var stage = $("#stage");
+    if (stage && strip && !strip.hidden && strip.offsetHeight) {
+      stage.style.setProperty("--fs-queue-h", strip.offsetHeight + "px");
+    }
+  }
+
+  /** Start (or restart) the countdown that puts away whatever tray is up. */
+  function armStageTimer() {
     clearTimeout(stageControlsTimer);
     stageControlsTimer = null;
-    setStageControlsHidden(false);
-    if (!document.body.classList.contains("stage-fullscreen") || app.role !== "host" ||
-        !app.state || app.state.player.status !== "playing") return;
-    stageControlsTimer = setTimeout(function hide() {
+    if (!stageFullscreenHost() || (stageHidden.top && stageHidden.bottom)) return;
+    stageControlsTimer = setTimeout(function () {
       stageControlsTimer = null;
-      var controls = $("#stage-controls");
-      var strip = $("#fs-queue");
-      var focused = document.activeElement;
-      // Never hide a keyboard user's focused control or interrupt a slider drag.
-      if (stageControlsPressed || (stageControlsKeyboard &&
-          (controls.contains(focused) || (strip && strip.contains(focused))))) return;
-      if (app.role === "host" && app.state && app.state.player.status === "playing") setStageControlsHidden(true);
+      // A slider mid-drag is not idle; letting go starts the count again.
+      if (stageControlsPressed || !stageFullscreenHost()) return;
+      setStageControlsHidden(true);
     }, STAGE_CONTROLS_HIDE_MS);
+  }
+
+  /** Something happened on the screen: bring the trays back (unless they were
+   *  put away by hand) and start counting again. Outside fullscreen the
+   *  controls sit below the video and are simply always there. */
+  function showStageControls() {
+    if (!stageFullscreenHost()) {
+      clearTimeout(stageControlsTimer);
+      stageControlsTimer = null;
+      stageByHand = false;
+      setStageControlsHidden(false);
+      return;
+    }
+    if (!stageByHand) setStageControlsHidden(false);
+    armStageTimer();
+  }
+
+  /** A round toggle: show its tray if it is hidden, put it away if not. */
+  function toggleStagePart(part) {
+    if (stageHidden[part]) {
+      setStagePartHidden(part, false);
+    } else {
+      stageByHand = true;
+      setStagePartHidden(part, true);
+    }
+    armStageTimer();
+  }
+
+  /** The hide button: both trays away now, and kept away until a toggle. */
+  function hideStageControlsByHand() {
+    stageByHand = true;
+    clearTimeout(stageControlsTimer);
+    stageControlsTimer = null;
+    setStageControlsHidden(true);
   }
 
   function syncStageControls() {
@@ -1893,35 +1990,40 @@
 
   function setupStageControls() {
     var stage = $("#stage");
-    ["pointerenter", "pointermove", "click"].forEach(function (name) { stage.addEventListener(name, showStageControls); });
-    stage.addEventListener("pointerdown", function () { stageControlsPressed = true; stageControlsKeyboard = false; showStageControls(); });
+    /* Activity anywhere on the screen counts — except on the round toggles,
+     * which say exactly which tray they mean and must not have the other one
+     * brought back underneath them. */
+    function activity(e) { if (!isStageToggle(e.target)) showStageControls(); }
+    ["pointerenter", "pointermove", "click", "keydown", "focusin"].forEach(function (name) {
+      stage.addEventListener(name, activity);
+    });
+    stage.addEventListener("pointerdown", function (e) {
+      if (isStageToggle(e.target)) return;
+      stageControlsPressed = true;
+      showStageControls();
+    });
     global.addEventListener("pointerup", function () {
       if (!stageControlsPressed) return;
       stageControlsPressed = false;
       showStageControls();
     });
     global.addEventListener("pointercancel", function () { stageControlsPressed = false; showStageControls(); });
-    stage.addEventListener("keydown", function () { stageControlsKeyboard = true; showStageControls(); });
     // A remote's first press on a fullscreen screen brings the controls back
     // before deciding where focus goes, so the press lands on something.
     if (KN.dpad) KN.dpad.onBeforeMove(function () {
       if (!document.body.classList.contains("stage-fullscreen")) return;
-      stageControlsKeyboard = true;
       showStageControls();
-    });
-    stage.addEventListener("focusin", showStageControls);
-    stage.addEventListener("focusout", function () {
-      setTimeout(function () {
-        // Hiding an inert tray can itself blur a mouse-focused button. That
-        // must not reveal the tray again immediately after its timeout.
-        if (!$("#stage-controls").classList.contains("stage-controls-hidden")) showStageControls();
-      }, 0);
     });
     // Cross-origin iframe events do not bubble. Player pause/play events still
     // update the overlay; entering the iframe by click also reveals it.
     global.addEventListener("blur", function () {
       if (stage.contains(document.activeElement)) showStageControls();
     });
+    $("#fs-toggle-top").addEventListener("click", function () { toggleStagePart("top"); });
+    $("#fs-toggle-bottom").addEventListener("click", function () { toggleStagePart("bottom"); });
+    $("#hide-controls-btn").addEventListener("click", hideStageControlsByHand);
+    if (global.ResizeObserver) new global.ResizeObserver(syncStageToggles).observe($("#fs-queue"));
+    syncStageToggles();
   }
 
   /* ---------------- screen: room ---------------- */
@@ -2193,6 +2295,8 @@
     var s = app.state;
     $("#guest-count").textContent = String(s.guests.length);
     $("#vol").value = s.player.volume;
+    // One volume, not two: with the device's in charge the slider goes away.
+    document.body.classList.toggle("device-volume", deviceVolume());
     KN.setIcon($("#mute-btn"), s.player.muted ? "volume-off" : "volume-on");
     $("#mute-btn").setAttribute("aria-pressed", String(s.player.muted));
     KN.setIcon($("#play-btn"), s.player.status === "playing" ? "pause" : "play");
@@ -2310,7 +2414,11 @@
           return b.getAttribute("data-guest-id") === focusedId && b.getAttribute("data-action") === focusedAction;
         });
         var focusTarget = same || buttons[0] || $("#fs-btn");
-        if (focusTarget && focusTarget.id === "fs-btn") showStageControls();
+        if (focusTarget && focusTarget.id === "fs-btn") {
+          showStageControls();
+          // Put away by hand, the controls stay put away: use their toggle.
+          if (stageHidden.bottom) focusTarget = $("#fs-toggle-bottom");
+        }
         if (focusTarget) focusTarget.focus();
       }
     }
@@ -2576,13 +2684,24 @@
 
   /* ---------------- configuration ---------------- */
 
+  /** Is the device's own volume the only one? (See `deviceVolume` in room.js.) */
+  function deviceVolume() {
+    return !(app.state && app.state.config && app.state.config.deviceVolume === false);
+  }
+
+  /** What the player should be set to: everything, or the room's slider. */
+  function playerVolume() {
+    return deviceVolume() ? 100 : app.state.player.volume;
+  }
+
   var CFG_FIELDS = {
     "cfg-scoring": "scoring",
     "cfg-leaderboard": "leaderboard",
     "cfg-maxrun": "maxRun",
     "cfg-approval": "joinApproval",
     "cfg-sounds": "sounds",
-    "cfg-karaoke": "karaokeOnly"
+    "cfg-karaoke": "karaokeOnly",
+    "cfg-device-volume": "deviceVolume"
   };
 
   function renderConfig() {
@@ -2652,6 +2771,7 @@
     var s = app.state;
     var songs = app.role === "host" && s ? s.queue : [];
     strip.hidden = !songs.length;
+    syncStageToggles();
     keepFocus(list, function () {
       list.innerHTML = "";
       songs.forEach(function (song, i) {
@@ -2708,27 +2828,25 @@
         "aria-label": "Drag “" + song.title + "” to reorder"
       }, [KN.icon("grip")]);
 
-      var row = el("li", { class: "row" + (game ? " row-game" : "") }, [
-        handle,
-        el("span", { class: "row-num", text: String(i + 1) }),
+      var row = stackedRow(game ? "row-game" : "", [
+          handle,
+          el("span", { class: "row-num", text: String(i + 1) }),
+          game
+            ? el("span", { class: "row-gameicon" }, [KN.icon("dice")])
+            : thumb("row-thumb", song.thumb)
+        ],
+        song.title,
         game
-          ? el("span", { class: "row-gameicon" }, [KN.icon("dice")])
-          : thumb("row-thumb", song.thumb),
-        el("div", { class: "row-meta" }, [
-          el("div", { class: "row-title", text: song.title }),
-          el("div", { class: "row-sub", text: game
-            ? "the wheel picks the singer and the song · queued by " + song.addedBy
-            : (song.author || "—") + " · " + song.addedBy })
-        ]),
-        el("span", { class: "row-time", text: song.duration ? R.fmtTime(song.duration) : "" }),
-        el("div", { class: "row-actions" }, [
+          ? "the wheel picks the singer and the song · queued by " + song.addedBy
+          : (song.author || "—") + " · " + song.addedBy,
+        song.duration,
+        [
           btn("to-top", "Play next", function () { dispatch({ type: CMD.MOVE, sid: song.sid, dir: "top" }); }),
           btn("chevron-up", "Move up", function () { dispatch({ type: CMD.MOVE, sid: song.sid, dir: "up" }); }, "opt"),
           btn("chevron-down", "Move down", function () { dispatch({ type: CMD.MOVE, sid: song.sid, dir: "down" }); }, "opt"),
           btn("play", "Play now", function () { dispatch({ type: CMD.PLAY_NOW, sid: song.sid }); }),
           btn("close", "Remove", function () { dispatch({ type: CMD.REMOVE, sid: song.sid }); })
-        ])
-      ]);
+        ]);
       row.setAttribute("data-sid", song.sid);
       armDrag(row, handle, song.sid);
       list.appendChild(row);
@@ -3053,6 +3171,26 @@
     box.insertBefore(row, before);
   }
 
+  /* A song row with its buttons on a line of their own under the title and
+   * channel. Side by side, four buttons left a side panel or a phone a few
+   * letters of the title — and the title is the one thing everyone reads.
+   * `lead` goes before the text (handle, number, picture), `sub` is the
+   * channel line (text or nodes), `primary` is an optional button kept at the
+   * far end of the button line. */
+  function stackedRow(cls, lead, title, sub, seconds, actions, primary) {
+    return el("li", { class: "row row-stack" + (cls ? " " + cls : "") }, lead.concat([
+      el("div", { class: "row-meta" }, [
+        el("div", { class: "row-title", text: title, title: title }),
+        el("div", { class: "row-sub" }, typeof sub === "string" ? [document.createTextNode(sub)] : sub),
+        el("div", { class: "row-foot" }, [
+          el("span", { class: "row-time", text: seconds ? R.fmtTime(seconds) : "" }),
+          el("div", { class: "row-actions" }, actions.filter(Boolean)),
+          primary || null
+        ])
+      ])
+    ]));
+  }
+
   function resultRow(v, unchecked) {
     var star = el("button", {
       class: "icon-btn star" + (LIB.hasSong(v.id) ? " on" : ""),
@@ -3075,28 +3213,25 @@
      * on a hunch stops meaning anything by the third search. */
     var sure = KN.search.karaokeVerdict(v) === "sure";
 
-    var row = el("li", { class: "row row-result" + (sure ? " row-karaoke" : "") }, [
-      thumb("row-thumb", v.thumb),
-      el("div", { class: "row-meta" }, [
-        el("div", { class: "row-title", text: v.title }),
-        el("div", { class: "row-sub" }, [
-          document.createTextNode(v.author || ""),
-          /* The probe could not get an answer for this one, so it is here on
-           * benefit of the doubt rather than on a verdict. Saying so is the
-           * difference between "we checked" and "we could not". */
-          unchecked
-            ? el("span", {
-                class: "row-flag",
-                title: "We could not confirm this one plays in an embed — it may fail on the host screen."
-              }, [document.createTextNode("unchecked")])
-            : null
-        ])
-      ]),
-      el("span", { class: "row-time", text: v.duration ? R.fmtTime(v.duration) : "" }),
-      el("div", { class: "row-actions" }, [
+    var row = stackedRow("row-result" + (sure ? " row-karaoke" : ""), [thumb("row-thumb", v.thumb)],
+      v.title,
+      [
+        document.createTextNode(v.author || ""),
+        /* The probe could not get an answer for this one, so it is here on
+         * benefit of the doubt rather than on a verdict. Saying so is the
+         * difference between "we checked" and "we could not". */
+        unchecked
+          ? el("span", {
+              class: "row-flag",
+              title: "We could not confirm this one plays in an embed — it may fail on the host screen."
+            }, [document.createTextNode("unchecked")])
+          : null
+      ],
+      v.duration,
+      [
         star,
         btn("plus", app.role ? "Add to a playlist or the roulette" : "Add to a playlist", function () { openPicker(v); })
-      ]),
+      ],
       app.role
         ? el("button", {
             class: "add-btn",
@@ -3105,8 +3240,7 @@
               if (dispatch({ type: CMD.ADD, video: v })) confirmAdded(v.title);
             }
           })
-        : null
-    ]);
+        : null);
     if (sure) row.appendChild(el("span", { class: "karaoke-badge", text: "Karaoke" }));
     return row;
   }
@@ -3222,15 +3356,7 @@
   }
 
   function songRow(song, actions) {
-    return el("li", { class: "row" }, [
-      thumb("row-thumb", song.thumb),
-      el("div", { class: "row-meta" }, [
-        el("div", { class: "row-title", text: song.title }),
-        el("div", { class: "row-sub", text: song.author || "" })
-      ]),
-      el("span", { class: "row-time", text: song.duration ? R.fmtTime(song.duration) : "" }),
-      el("div", { class: "row-actions" }, actions.filter(Boolean))
-    ]);
+    return stackedRow("", [thumb("row-thumb", song.thumb)], song.title, song.author || "", song.duration, actions);
   }
 
   /** Queueing is only meaningful inside a room; outside one the button is absent. */
@@ -3559,6 +3685,10 @@
   var CURFEW_HOUR = 22;
   var CURFEW_TEXT =
     "ITS 10:00PM. NEIGHBORS ARE ALREADY SLEEPING. YOU KNOW WHAT TO DO 👀. Turning volume to 50%";
+  /* With the TV's volume in charge the room has no volume of its own to turn
+   * down, and cannot reach the TV's — so it asks. */
+  var CURFEW_TEXT_DEVICE =
+    "ITS 10:00PM. NEIGHBORS ARE ALREADY SLEEPING. YOU KNOW WHAT TO DO 👀. Turn the TV volume down";
 
   function curfewStamp(d) {
     return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
@@ -3583,14 +3713,20 @@
   }
 
   function runCurfew() {
+    var byDevice = deviceVolume();
     var bar = $("#curfew");
     if (bar) {
-      $("#curfew-text").textContent = CURFEW_TEXT;
+      $("#curfew-text").textContent = byDevice ? CURFEW_TEXT_DEVICE : CURFEW_TEXT;
       bar.hidden = false;
       bar.classList.remove("run");
       void bar.offsetWidth;
       bar.classList.add("run");
       setTimeout(function () { bar.hidden = true; bar.classList.remove("run"); }, 22000);
+    }
+    if (byDevice) {
+      speak("It is ten p m. The neighbours are already sleeping. Please turn the volume down.");
+      notice("10:00PM — time to turn the TV volume down.", "warn");
+      return;
     }
     speak("It is ten p m. The neighbours are already sleeping. Turning the volume down to fifty percent.");
     notice("10:00PM — volume easing down to 50%.", "warn");
@@ -3722,7 +3858,7 @@
 
   /* Also the ?v= on every asset in index.html and in sw.js SHELL_FILES.
    * tools/version-check.js fails the build if the three drift apart. */
-  var APP_VERSION = "2.8.0";
+  var APP_VERSION = "2.9.0";
   var UPDATE_CHECK_MS = 30 * 60 * 1000;
 
   var swReg = null;
