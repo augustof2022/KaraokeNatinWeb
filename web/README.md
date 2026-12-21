@@ -167,9 +167,13 @@ slower, but YouTube playback and its controls remain independent. Idle search
 players are released after a short delay. You can turn this mode off at any time.
 
 Host playback controls and the fullscreen toggle sit below the windowed video.
-In fullscreen they share a bottom overlay. Pointer movement, a tap/click, or keyboard focus reveals it;
-it hides after three seconds of inactivity while playing and stays visible while
-paused or loading. Keyboard-focused controls and active slider drags stay visible.
+In fullscreen they share a bottom overlay, and the Up next row runs along the top.
+Pointer movement, a tap/click, a key press or keyboard focus reveals both; they hide
+after 10 seconds of inactivity, playing or paused. An active slider drag keeps them up.
+If remote focus is on one of them as it hides, focus moves to its round toggle.
+Two faint round toggles, at the top and bottom centre, are always shown in fullscreen
+and show or hide the Up next row and the controls. The hide button (crossed-out eye)
+puts both away; after that, only the toggles bring them back until fullscreen ends.
 The fullscreen QR stays visible on the right, 80 pixels below the top edge (plus
 the device safe area), leaving YouTube's top menu icons visible. It allows clicks
 and taps through to the player beneath it. YouTube controls the location of its
@@ -361,7 +365,9 @@ dragged across the breakpoint re-homes it.
 
 Somewhere around ten, a karaoke night stops being the singers' problem and starts being the
 neighbours'. Once — at 10pm, once per browser per night — a message slides across the stage and
-the volume eases down to half.
+the volume eases down to half. With **Setup → Use the TV's volume** on (the default since 2.9.0)
+the room has no volume of its own to lower and cannot reach the TV's, so the message asks for the
+TV to be turned down instead.
 
 Turning it straight back up is allowed and sticks. This is a nudge, not a curfew, and a nudge
 that fights you is just a broken volume knob.

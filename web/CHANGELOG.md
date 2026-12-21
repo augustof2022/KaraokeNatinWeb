@@ -14,11 +14,6 @@ existing rooms or saved data.
 
 ## [2.9.0] - 2026-12-21
 
-### Fixed
-- 
-
-## [2.9.0] - 2026-12-21
-
 ### Added
 - **Hide the fullscreen controls yourself.** A new button with a crossed-out eye,
   next to the exit-fullscreen button, puts away the controls and the Up next
