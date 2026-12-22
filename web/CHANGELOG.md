@@ -12,6 +12,12 @@ Versions follow [Semantic Versioning](https://semver.org/): **patch** (2.6.10 â†
 for fixes, **minor** (2.6 â†’ 2.7) for new features, **major** for changes that break
 existing rooms or saved data.
 
+## [2.10.1] - 2026-12-22
+
+### Fixed
+- Replaced the oversized microphone on the home screen with a smaller stage mic
+  and adjusted the crop to keep the grille visible on phones in landscape.
+
 ## [2.10.0] - 2026-12-22
 
 ### Added

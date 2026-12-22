@@ -489,7 +489,7 @@ html[data-theme="light"] .hero::after { background: linear-gradient(0deg, var(--
   #view-home { --control: 44px; --measure: min(92vw, 1100px); --gutter: 3vw; }
   .home-head .home-wrap { min-height: 52px; }
   .hero { min-height: 31vh; padding: 12px 0 26px; }
-  .hero::before { width: min(100%, 168vh); background-position: 50% 32%; }
+  .hero::before { left: auto; width: min(100%, 168vh); background-position: 50% 43%; }
   .hero h1 { font-size: min(5vw, 8.6vh); margin-bottom: 0; }
   .tagline { display: none; }
   .choices { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

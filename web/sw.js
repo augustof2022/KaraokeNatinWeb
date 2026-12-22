@@ -22,10 +22,10 @@
  */
 "use strict";
 
-var VERSION = "kn-v15";
+var VERSION = "kn-v16";
 
 /* Matches APP_VERSION in js/app.js and the ?v= in index.html. */
-var ASSET_V = "2.10.0";
+var ASSET_V = "2.10.1";
 var SHELL = VERSION + "-shell";
 
 var SHELL_FILES = [
