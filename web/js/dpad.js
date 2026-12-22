@@ -85,8 +85,8 @@
 
   /** Where focus goes when nothing (or nothing reachable) has it yet. */
   function home(root, list) {
-    var preferred = root.querySelector("[data-dpad-home]");
-    if (preferred && list.indexOf(preferred) >= 0) return preferred;
+    var preferred = list.find(function (node) { return node.hasAttribute("data-dpad-home"); });
+    if (preferred) return preferred;
     var vw = global.innerWidth, vh = global.innerHeight;
     for (var i = 0; i < list.length; i++) {
       var r = list[i].getBoundingClientRect();

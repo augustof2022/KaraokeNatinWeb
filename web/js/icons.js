@@ -26,6 +26,20 @@
     'stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">';
 
   var SHAPES = {
+    wave: '<path d="M2 11v2m3.3-6v10m3.4-14v18M12 8v8m3.3-11v14m3.4-11v8m3.3-5v2" stroke-width="2.3"/>',
+    link: '<path d="M9 15l6-6m-4-3 2-2a5 5 0 1 1 7 7l-2 2M6 11l-2 2a5 5 0 0 0 7 7l2-2"/>',
+    leave: '<path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m0-8h11m-5-5 5 5-5 5"/>',
+    music: '<path d="M9 17V6l11-3v12M9 10l11-3"/><ellipse cx="6" cy="17.5" rx="3" ry="2.5"/><ellipse cx="17" cy="15.5" rx="3" ry="2.5"/>',
+    screen: '<rect x="2" y="4" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 18v3"/><path d="M10 8l5 3-5 3z" fill="currentColor" stroke-width="1"/>',
+    phone: '<rect x="5.5" y="1.8" width="13" height="20.4" rx="2.8"/><path d="M11 18.7h2"/>',
+    person: '<circle cx="12" cy="7.5" r="4"/><path d="M4.5 21v-1a6 6 0 0 1 6-6h3a6 6 0 0 1 6 6v1"/>',
+    hash: '<path d="M10 3 6 21m12-18-4 18M4 9h17M3 15h17"/>',
+    youtube: '<rect x="1" y="4.3" width="22" height="15.4" rx="4.5" fill="#f32" stroke="none"/><path d="M10 8.5l6 3.5-6 3.5z" fill="white" stroke="none"/>',
+    help: '<circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 4.2 2.75c-.9.4-1.2 1-1.2 1.75M12 17h.01"/>',
+    download: '<path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>',
+    heart: '<path d="M12 21 4 13C-2 7 6 0 12 6c6-6 14 1 8 7Z"/>',
+    mini: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M12 12h7v5h-7Z" fill="currentColor"/>',
+    restore: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 14V9h5m-5 0 8 7"/>',
     play: '<path d="M8 5.2v13.6L19 12z" fill="currentColor" stroke-linejoin="round" />',
     pause: '<path d="M9.5 5v14M14.5 5v14" stroke-width="2.4" />',
     skip: '<path d="M5.5 5.2v13.6L15 12z" fill="currentColor" /><path d="M18.5 5v14" />',
@@ -79,14 +93,10 @@
       '<path d="M4.6 19.4l.9-3.9L15.7 5.3a1.9 1.9 0 0 1 2.7 0l.3.3a1.9 1.9 0 0 1 0 2.7L8.5 18.5z" />' +
       '<path d="M14.6 6.4l3 3" />',
 
-    /* ── the tab strip ──
-     * Seven labels do not fit a phone or the host's side column, and the row
-     * that scrolled to hold them hid half of itself. A drawing is the same
-     * shape at any width, so the strip stops being a list you have to scroll
-     * and becomes one you can see. The accessible name still says the word. */
+    /* Room tabs */
     "tab-queue": '<path d="M4 7h11" /><path d="M4 12h11" /><path d="M4 17h7" /><path d="M17.4 14.2l3-1.9-3-1.9z" fill="currentColor" />',
     "tab-search": '<circle cx="10.8" cy="10.8" r="5.8" /><path d="M15.2 15.2L20 20" />',
-    "tab-library": '<path d="M5 4.6h5.2a2.4 2.4 0 0 1 2.4 2.4v12a1.8 1.8 0 0 0-1.8-1.8H5z" /><path d="M19 4.6h-3.4a2.4 2.4 0 0 0-2.4 2.4v12a1.8 1.8 0 0 1 1.8-1.8H19z" />',
+    "tab-library": '<path d="M4 4v16M9 4v16m5-15 6 14"/>',
     "tab-scores":
       '<path d="M7.4 4.4h9.2v4a4.6 4.6 0 0 1-9.2 0z" /><path d="M7.4 6h-2a2 2 0 0 0 2.6 2.6" />' +
       '<path d="M16.6 6h2a2 2 0 0 1-2.6 2.6" /><path d="M12 13v3.4" /><path d="M8.6 19.6h6.8l-.7-3.2H9.3z" />',

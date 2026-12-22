@@ -22,16 +22,19 @@
  */
 "use strict";
 
-var VERSION = "kn-v14";
+var VERSION = "kn-v15";
 
 /* Matches APP_VERSION in js/app.js and the ?v= in index.html. */
-var ASSET_V = "2.9.0";
+var ASSET_V = "2.10.0";
 var SHELL = VERSION + "-shell";
 
 var SHELL_FILES = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
+  "./css/assets/plus-jakarta-sans.woff2",
+  "./css/assets/mic.webp",
+  "./css/assets/stage.webp",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./icons/maskable-512.png"
