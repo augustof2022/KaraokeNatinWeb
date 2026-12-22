@@ -14,12 +14,6 @@ existing rooms or saved data.
 
 ## [2.10.1] - 2026-12-22
 
-### Fixed
-- Replaced the oversized microphone on the home screen with a smaller stage mic
-  and adjusted the crop to keep the grille visible on phones in landscape.
-
-## [2.10.0] - 2026-12-22
-
 ### Added
 - A **Minimize player** button keeps the song playing while you browse or edit the queue.
   Use **Restore player** to return to the larger stage.
@@ -28,8 +22,9 @@ existing rooms or saved data.
 - A **How to play** guide and a shortcut from an empty queue to song search.
 
 ### Changed
-- The home screen uses a dark concert theme with larger host and join actions. The
-  light theme and saved theme preference are still available.
+- The home screen has a dark concert theme, larger host and join buttons, and a
+  stage microphone that stays in view when you turn your phone sideways.
+  The light theme and saved theme preference are still available.
 - The room adapts to TVs, portrait tablets, phones and short landscape windows.
   Tabs have visible names, and the guest remote keeps navigation within reach.
 - The app caches its new typeface and stage artwork for offline startup.
