@@ -607,8 +607,11 @@ npx playwright install chromium
 npm test
 ```
 
-The Pages workflow runs these checks before deploying, including a host and guest
-connected through a local test broker. A managed browser policy that disables
+The Pages workflow runs these checks before deploying. The local broker tests
+use native WebRTC data channels between browsers on the same machine. They
+use host candidates only, so they do not depend on public STUN or TURN servers.
+`peer-recovery-test.js` checks relay configuration separately.
+A managed browser policy that disables
 non-proxied WebRTC UDP can prevent those local peer connections in restricted
 cloud environments. This restriction does not affect static-file or PWA checks.
 
