@@ -1560,6 +1560,8 @@
     if (app.role === "guest" && app.state) {
       try { sessionStorage.removeItem("kn:guest:identity:" + app.state.code); } catch (e) { /* storage unavailable */ }
     }
+    if (windowStage) setWindowStage(false);
+    setMiniPlayer(false);
     playerGeneration++;
     cancelPendingSearch();
     closeLeaveConfirmation(false);
@@ -1815,26 +1817,51 @@
     return document.fullscreenElement || document.webkitFullscreenElement || null;
   }
 
-  /** Fullscreen the video stage, or leave it if it is already there. */
+  /* Minimize in place. Moving the YouTube iframe between containers
+   * would restart it, so only the layout and the button change. */
+  function setMiniPlayer(on) {
+    document.body.classList.toggle("player-mini", on);
+    var btn = $("#mini-btn");
+    KN.setIcon(btn, on ? "restore" : "mini");
+    btn.title = on ? "Restore player" : "Minimize player";
+    btn.setAttribute("aria-label", btn.title);
+    btn.setAttribute("aria-pressed", String(on));
+    queuePanelScroll();
+  }
+
+  /* Some mobile browsers support fullscreen video only, not an element
+   * containing the player, room QR and controls. Fill the tab there. */
+  var windowStage = false;
+  function setWindowStage(on) {
+    windowStage = on;
+    document.body.classList.toggle("window-stage", on);
+    syncFullscreen();
+    $("#fs-btn").focus({ preventScroll: true });
+  }
+
   function toggleFullscreen() {
-    var stage = $("#stage");
+    if (windowStage) { setWindowStage(false); return; }
     if (fsElement()) {
       if (document.exitFullscreen) document.exitFullscreen();
       else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
       return;
     }
+    var stage = $("#stage");
     var req = stage.requestFullscreen || stage.webkitRequestFullscreen;
-    if (!req) {
-      toast("This browser will not let the page go fullscreen.");
-      return;
+    var room = app.state;
+    function fallback() {
+      if (!fsElement() && app.role === "host" && app.state === room) setWindowStage(true);
     }
-    var out = req.call(stage);
-    if (out && out.catch) out.catch(function () { /* refused — nothing to undo */ });
+    if (!req) { fallback(); return; }
+    try {
+      var out = req.call(stage);
+      if (out && out.catch) out.catch(fallback);
+    } catch (err) { fallback(); }
   }
 
   /** Keeps the body flag and the button's icon honest about the current state. */
   function syncFullscreen() {
-    var on = fsElement() === $("#stage");
+    var on = windowStage || fsElement() === $("#stage");
     document.body.classList.toggle("stage-fullscreen", on);
     var btn = $("#fs-btn");
     if (!btn) return;
@@ -1925,8 +1952,8 @@
       KN.setIcon(node, (t[0] === "top") === shown ? "chevron-up" : "chevron-down");
     });
     var stage = $("#stage");
-    if (stage && strip && !strip.hidden && strip.offsetHeight) {
-      stage.style.setProperty("--fs-queue-h", strip.offsetHeight + "px");
+    if (stage && strip) {
+      stage.style.setProperty("--fs-queue-h", strip.hidden ? "0px" : strip.offsetHeight + "px");
     }
   }
 
@@ -2041,8 +2068,12 @@
     $("#room-code-4").textContent = app.state.code;
     $("#name-input").value = app.name;
     renderShare();
-    syncSearchKeyboard();
+    // Put search back in the room after visiting the standalone library.
+    // The idle stage needs the right keyboard before the first tap.
+    mountInto("search-root", "search-slot-room");
+    switchTab("queue");
     render();
+    global.scrollTo(0, 0);
   }
 
   function joinUrl() {
@@ -2061,7 +2092,7 @@
      * across a living room needs the extra ones. */
     var opts = [
       ["#qr", { px: 260 }],
-      ["#qr-rail", { px: 180 }],
+      ["#qr-rail", { px: Math.min(280, Math.max(112, global.innerWidth * 0.105)) }],
       ["#qr-fs", { scale: fsModuleScale() }]
     ];
     opts.forEach(function (pair) {
@@ -2082,14 +2113,21 @@
     // The rail is the host's always-visible copy; a guest already has the room.
     var rail = $("#invite-rail");
     rail.hidden = app.role !== "host";
-    rail.classList.toggle("collapsed", !app.railOpen);
-    $("#rail-toggle").setAttribute("aria-expanded", String(app.railOpen));
+    syncRailToggle();
+  }
+
+  function syncRailToggle() {
+    var btn = $("#rail-toggle");
+    $("#invite-rail").classList.toggle("collapsed", !app.railOpen);
+    btn.setAttribute("aria-expanded", String(app.railOpen));
+    btn.title = app.railOpen ? "Hide invite code" : "Show invite code";
+    btn.setAttribute("aria-label", btn.title);
   }
 
   /** Device-independent pixels per QR module for the fullscreen corner code. */
   function fsModuleScale() {
     var w = global.innerWidth || 1280;
-    if (w < 760) return 2;    // a phone, held at arm's length
+    if (global.innerHeight < 500 || w < 760) return 2;    // a phone, held at arm's length
     if (w < 1400) return 3;   // a laptop across a table
     if (w < 2000) return 4;   // a monitor or a small television
     return 5;                 // a big screen, read from the far sofa
@@ -2295,6 +2333,7 @@
     var s = app.state;
     $("#guest-count").textContent = String(s.guests.length);
     $("#vol").value = s.player.volume;
+    paintRange($("#vol"));
     // One volume, not two: with the device's in charge the slider goes away.
     document.body.classList.toggle("device-volume", deviceVolume());
     KN.setIcon($("#mute-btn"), s.player.muted ? "volume-off" : "volume-on");
@@ -2311,9 +2350,19 @@
     box.innerHTML = "";
 
     if (idle) idle.hidden = !(app.role === "host" && !s.now && !app.playerError);
+    $("#fs-title").textContent = s.now ? s.now.title : "";
+    box.hidden = app.role === "host" && !s.now;
 
     if (!s.now) {
-      box.appendChild(el("p", { class: "empty", text: "Nothing playing. Add a song to start." }));
+      if (app.role === "guest") {
+        box.appendChild(el("div", { class: "now-card now-idle" }, [
+          KN.icon("wave"),
+          el("div", { class: "now-meta" }, [
+            el("strong", { text: "Nothing playing" }),
+            el("div", { class: "now-artist", text: "Add a song to start." })
+          ])
+        ]));
+      }
       return;
     }
 
@@ -2738,6 +2787,11 @@
       bar.value = String(Math.round(t));
     }
     bar.disabled = !d;
+    paintRange(bar);
+  }
+
+  function paintRange(bar) {
+    bar.style.setProperty("--played", (Number(bar.value) / Number(bar.max) * 100) + "%");
   }
 
   /* Rebuilding a list throws away whatever had focus in it. With a mouse that
@@ -2771,7 +2825,6 @@
     var s = app.state;
     var songs = app.role === "host" && s ? s.queue : [];
     strip.hidden = !songs.length;
-    syncStageToggles();
     keepFocus(list, function () {
       list.innerHTML = "";
       songs.forEach(function (song, i) {
@@ -2781,7 +2834,6 @@
           type: "button",
           class: "fs-queue-item" + (game ? " fs-queue-game" : ""),
           title: "Play now: " + song.title,
-          "aria-label": "Play now: " + song.title + (who ? ", " + who : ""),
           "data-sid": song.sid,
           onclick: function () { dispatch({ type: CMD.PLAY_NOW, sid: song.sid }); }
         }, [
@@ -2790,11 +2842,13 @@
           el("span", { class: "fs-queue-meta" }, [
             el("span", { class: "fs-queue-title", text: song.title }),
             who ? el("span", { class: "fs-queue-who", text: who }) : null
-          ])
+          ]),
+          el("span", { class: "sr-only", text: "Play now" })
         ]);
         list.appendChild(el("li", {}, [item]));
       });
     });
+    syncStageToggles();
   }
 
   function renderQueue() {
@@ -2807,13 +2861,12 @@
     var list = $("#queue");
     list.innerHTML = "";
     $("#queue-count").textContent = String(s.queue.length);
+    $("#queue-count").hidden = !s.queue.length;
     // Emptying somebody else's night out is a host's call, not a guest's.
     $("#clear-btn").hidden = !canManage();
-
-    if (!s.queue.length) {
-      list.appendChild(el("li", { class: "empty", text: "Queue is empty — search for a song." }));
-      return;
-    }
+    $("#clear-btn").disabled = !s.queue.length;
+    $("#queue-empty").hidden = !!s.queue.length;
+    if (!s.queue.length) return;
 
     s.queue.forEach(function (song, i) {
       var game = KN.games.isGameCard(song);
@@ -2941,12 +2994,13 @@
   }
 
   function thumb(cls, src) {
+    if (!src) return el("span", { class: cls + " thumb-missing" }, [KN.icon("music")]);
     return el("img", {
       class: cls,
       src: src,
       alt: "",
       loading: "lazy",
-      onerror: function () { this.classList.add("thumb-missing"); this.removeAttribute("src"); }
+      onerror: function () { this.replaceWith(thumb(cls)); }
     });
   }
 
@@ -3274,10 +3328,11 @@
     var box = $("#lib-songs");
     box.innerHTML = "";
     if (!songs.length) {
-      box.appendChild(el("li", {
-        class: "empty",
-        text: "No saved songs yet. Tap the star on a search result to keep it here."
-      }));
+      box.appendChild(el("li", { class: "empty saved-empty" }, [
+        el("span", { class: "empty-icon" }, [KN.icon("star")]),
+        el("strong", { text: "No saved songs yet" }),
+        el("span", { text: "Select the star on a search result to save it here." })
+      ]));
     } else {
       songs.forEach(function (song) {
         box.appendChild(songRow(song, [
@@ -3642,6 +3697,7 @@
   /* ---------------- tabs ---------------- */
 
   function switchTab(name) {
+    var changed = app.tab !== name;
     app.tab = name;
     $$(".tab").forEach(function (b) {
       var on = b.dataset.tab === name;
@@ -3650,21 +3706,8 @@
     });
     $$(".panel").forEach(function (p) { p.hidden = p.dataset.panel !== name; });
 
-    /* Six tabs outgrow a narrow side column. The row scrolls, so the tab that
-     * was just chosen has to be brought into view — and the edge fade is only
-     * honest while there is actually something past it. */
-    var caption = $("#tab-caption");
-    var active = $(".tab[data-tab='" + name + "']");
-    if (caption) caption.textContent = (active && active.getAttribute("aria-label")) || "";
-
-    var strip = $(".tabs");
-    if (strip) {
-      strip.classList.toggle("tabs-overflow", strip.scrollWidth > strip.clientWidth + 1);
-      if (active && active.scrollIntoView) {
-        active.scrollIntoView({ block: "nearest", inline: "nearest" });
-      }
-    }
-    if (name === "search") mountInto("search-root", "search-slot-room");
+    var panels = $(".panels");
+    if (changed && panels) panels.scrollTop = 0;
     syncSearchKeyboard();
     queuePanelScroll();
     if (name === "library") mountLibrary("library-slot-room");
@@ -3791,8 +3834,35 @@
     return "Open your browser's menu and look for “Install app”, “Add to Home screen”, or an install icon in the address bar.";
   }
 
+  // The short informational dialogs all have a close button and optional
+  // links. Keep keyboard focus inside until the user returns to the opener.
+  function setupInfoDialog(backdrop) {
+    var opener, button = $(".modal-close", backdrop);
+    function close() {
+      backdrop.hidden = true;
+      if (opener) opener.focus();
+    }
+    button.addEventListener("click", close);
+    backdrop.addEventListener("click", function (e) { if (e.target === backdrop) close(); });
+    backdrop.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { e.preventDefault(); close(); }
+      if (e.key === "Tab") {
+        var links = $$("button, a[href]", backdrop);
+        var last = links[links.length - 1];
+        if (e.shiftKey && e.target === button) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && e.target === last) { e.preventDefault(); button.focus(); }
+      }
+    });
+    return function (trigger) {
+      opener = trigger;
+      backdrop.hidden = false;
+      button.focus();
+    };
+  }
+
   function setupInstall() {
     var bar = $("#install-bar");
+    var openHelp = setupInfoDialog($("#install-help"));
     var deferred = null;
 
     if ("serviceWorker" in navigator && location.protocol !== "file:") {
@@ -3829,7 +3899,7 @@
         return;
       }
       $("#install-help-body").textContent = manualInstallSteps();
-      $("#install-help").hidden = false;
+      openHelp(this);
     });
 
     $("#install-dismiss").addEventListener("click", function () {
@@ -3838,9 +3908,6 @@
       // user who knows where their browser menu is should mean not again.
       save(STORE.installDismissed, { dismissed: true });
     });
-
-    $("#install-help-close").addEventListener("click", function () { $("#install-help").hidden = true; });
-    $("#install-help").addEventListener("click", function (e) { if (e.target === this) this.hidden = true; });
 
     // No beforeinstallprompt is coming on Safari or Firefox, and it can also
     // be missed on a warm load in Chromium. Offer the manual route instead of
@@ -3858,7 +3925,7 @@
 
   /* Also the ?v= on every asset in index.html and in sw.js SHELL_FILES.
    * tools/version-check.js fails the build if the three drift apart. */
-  var APP_VERSION = "2.9.0";
+  var APP_VERSION = "2.10.1";
   var UPDATE_CHECK_MS = 30 * 60 * 1000;
 
   var swReg = null;
@@ -3963,52 +4030,26 @@
     });
   }
 
-  /* ---------------- theme ----------------
-   * Light and dark, with "no choice yet" meaning "follow the system". The
-   * stored choice is applied by a tiny inline script in the document head, so
-   * this only has to handle the flip and keep the button's label honest.
-   */
-
-  var THEME_KEY = "kn.theme";
-
-  function effectiveTheme() {
-    var set = document.documentElement.dataset.theme;
-    if (set === "light" || set === "dark") return set;
-    return global.matchMedia && global.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  }
-
+  /* The stage is dark by default. The stored override is applied before paint. */
   function setupTheme() {
     var buttons = $$("[data-theme-toggle]");
-
-    /* The button shows the theme you are *in*, not the one you would get: a
-     * moon while it is dark, a sun while it is light. Showing the destination
-     * reads as a state indicator that is lying about the state. The moon is
-     * the warm yellow of a light left on, which is the whole idea. */
     function relabel() {
-      var now = effectiveTheme();
-      var next = now === "dark" ? "light" : "dark";
+      var dark = document.documentElement.dataset.theme === "dark";
+      $('meta[name="theme-color"]').content = dark ? "#090912" : "#f7f4fc";
       buttons.forEach(function (b) {
-        b.setAttribute("aria-label", "Switch to the " + next + " theme");
-        b.title = "Switch to the " + next + " theme";
-        b.classList.toggle("theme-btn-dark", now === "dark");
-        var slot = $("[data-theme-icon]", b);
-        if (slot) KN.setIcon(slot, now === "dark" ? "moon" : "sun");
+        b.title = "Switch to the " + (dark ? "light" : "dark") + " theme";
+        b.setAttribute("aria-label", b.title);
+        KN.setIcon($("[data-theme-icon]", b), dark ? "sun" : "moon");
       });
     }
-
     buttons.forEach(function (b) {
       b.addEventListener("click", function () {
-        var next = effectiveTheme() === "dark" ? "light" : "dark";
-        document.documentElement.dataset.theme = next;
-        try { localStorage.setItem(THEME_KEY, next); } catch (e) { /* private mode */ }
+        var root = document.documentElement;
+        root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+        try { localStorage.setItem("kn.theme", root.dataset.theme); } catch (e) { /* private mode */ }
         relabel();
       });
     });
-
-    // Until someone picks a side, the system preference is the side.
-    var mq = global.matchMedia && global.matchMedia("(prefers-color-scheme: dark)");
-    if (mq && mq.addEventListener) mq.addEventListener("change", relabel);
-
     relabel();
   }
 
@@ -4031,11 +4072,13 @@
     $("#name-gate-code").textContent = code;
     var remembered = app.name || loadName() || "";
     var box = $("#name-gate-input");
+    $("#name-gate-title").textContent = remembered ? "Confirm your name" : "What’s your name?";
     box.value = remembered;
     $("#name-gate").hidden = false;
     // Autofocus loses to the modal's own reveal on some mobile browsers.
     setTimeout(function () {
       try {
+        if ($("#name-gate").hidden) return;
         box.focus();
         // Filled in, so the fast path is one tap — but selected, so replacing
         // it is also one tap rather than a fight with a text cursor.
@@ -4065,19 +4108,30 @@
       if (code) startGuest(code);
     });
 
-    $("#name-gate-cancel").addEventListener("click", function () {
+    var cancel = $("#name-gate-cancel"), input = $("#name-gate-input");
+    $("#name-gate").addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { e.preventDefault(); cancel.click(); }
+      if (e.key !== "Tab") return;
+      if (e.shiftKey && e.target === input) { e.preventDefault(); cancel.focus(); }
+      else if (!e.shiftKey && e.target === cancel) { e.preventDefault(); input.focus(); }
+    });
+    cancel.addEventListener("click", function () {
       closeNameGate();
       location.hash = "#/";
       showHome();
+      $("#join-code").focus();
     });
   }
 
   // Account setup is an optional shortcut to YouTube, never a room prerequisite.
   // We cannot detect a YouTube login or attach an account to the embedded player.
   function setupYouTubeAccount() {
-    $("#host-youtube-btn").addEventListener("click", function () {
-      $("#youtube-setup-home").open = true;
-      $("#youtube-setup-home .youtube-sign-in").focus();
+    $("#host-youtube-btn").addEventListener("click", function (event) {
+      var panel = $("#youtube-setup-home");
+      if (panel.open) return; // let the summary close normally
+      event.preventDefault();
+      panel.open = true;
+      $(".youtube-sign-in", panel).focus();
     });
     $("#host-account-continue").addEventListener("click", function () { $("#host-btn").click(); });
     $$("[data-youtube-skip]").forEach(function (button) {
@@ -4158,14 +4212,19 @@
       if (!searchKeyboard.isEnabled()) return;
       if (e) e.preventDefault();
       switchTab("search");
-      searchKeyboard.open();
-      var first = $("#search-osk .osk-key");
-      if (first) first.focus();
+      if (e && e.type === "keydown" && e.key && e.key.length === 1) {
+        // Keep the first letter from a physical keyboard or a remote.
+        $("#q").value = e.key;
+        $("#q").focus();
+      } else {
+        var first = $("#search-osk .osk-key");
+        if (first) first.focus();
+      }
     }
     var stageQ = $("#stage-q");
     stageQ.addEventListener("click", toSearch);
     stageQ.addEventListener("keydown", function (e) {
-      if (searchKeyboard.isEnabled() && (e.key === "Enter" || e.keyCode === 13 || (e.key && e.key.length === 1))) toSearch(e);
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "Enter" || e.keyCode === 13 || (e.key && e.key.length === 1))) toSearch(e);
     });
     syncSearchKeyboard();
   }
@@ -4177,7 +4236,7 @@
    * scrolls that tab is used: the side panel, or the result list itself while
    * the built-in keyboard takes the top of the search panel. */
 
-  var HOST_LAYOUT = "(min-width: 900px) and (min-height: 560px)";
+  var HOST_LAYOUT = "(min-width: 660px) and (min-height: 340px) and (orientation: landscape)";
   var panelScrollFrame = 0;
 
   function panelScroller() {
@@ -4783,6 +4842,8 @@
       if (app.role === "guest") renderConnection();
     });
 
+    $("#copy-room").addEventListener("click", function () { $("#copy-btn").click(); });
+    $("#rail-share").addEventListener("click", function () { $("#share-btn").click(); });
     $("#copy-btn").addEventListener("click", function () {
       var url = joinUrl();
       var done = function () { toast("Join link copied"); };
@@ -4818,7 +4879,9 @@
     $("#mute-btn").addEventListener("click", function () {
       dispatch({ type: CMD.MUTE, on: !app.state.player.muted });
     });
+    $("#seek").addEventListener("input", function () { paintRange(this); });
     $("#vol").addEventListener("input", function () {
+      paintRange(this);
       dispatch({ type: CMD.VOLUME, v: Number(this.value) });
     });
     $("#seek").addEventListener("change", function () {
@@ -4835,6 +4898,14 @@
     });
 
     $("#fs-btn").addEventListener("click", toggleFullscreen);
+    $("#mini-btn").addEventListener("click", function () {
+      setMiniPlayer(!document.body.classList.contains("player-mini"));
+      this.scrollIntoView({ block: "nearest" });
+    });
+    $("#find-song").addEventListener("click", function () {
+      switchTab("search");
+      $("#q").focus();
+    });
 
     /* ---- room setup ---- */
     Object.keys(CFG_FIELDS).forEach(function (id) {
@@ -4855,6 +4926,7 @@
       e.preventDefault();
       $("#q").value = stageQ.value;
       switchTab("search");
+      if (!stageQ.value.trim()) { $("#q").focus(); return; }
       runSearch();
       stageQ.value = "";
     });
@@ -5000,28 +5072,25 @@
     /* ---- invite rail ---- */
     $("#rail-toggle").addEventListener("click", function () {
       app.railOpen = !app.railOpen;
-      $("#invite-rail").classList.toggle("collapsed", !app.railOpen);
-      this.setAttribute("aria-expanded", String(app.railOpen));
+      syncRailToggle();
     });
 
-    /* ---- disclaimer ---- */
+    var openGuide = setupInfoDialog($("#guide"));
+    $("#guide-btn").addEventListener("click", function () { openGuide(this); });
+    var openDisclaimer = setupInfoDialog($("#disclaimer"));
     $$(".disclaimer-open").forEach(function (b) {
-      b.addEventListener("click", function () { $("#disclaimer").hidden = false; });
+      b.addEventListener("click", function () { openDisclaimer(b); });
     });
-    $$(".disclaimer-close").forEach(function (b) {
-      b.addEventListener("click", function () { $("#disclaimer").hidden = true; });
-    });
-    $("#disclaimer").addEventListener("click", function (e) { if (e.target === this) this.hidden = true; });
 
     document.addEventListener("keydown", function (e) {
       if (!$("#guest-reconnect").hidden) return;
       if (e.key !== "Escape") return;
+      if (windowStage) { e.preventDefault(); setWindowStage(false); return; }
       if (!$("#leave-room-confirm").hidden) { e.preventDefault(); closeLeaveConfirmation(); return; }
       if (!$("#picker").hidden) closePicker();
       else if (!$("#roulette-modal").hidden) closeRoulette();
       else if (!$("#dupes").hidden) { $("#dupes").hidden = true; pendingImport = null; }
       else if (!$("#libshare").hidden) closeLibShare();
-      else if (!$("#disclaimer").hidden) $("#disclaimer").hidden = true;
     });
     $$(".tab").forEach(function (b) {
       b.addEventListener("click", function () { switchTab(b.dataset.tab); });
@@ -5041,9 +5110,8 @@
         // phone — whichever it was when it opened.
         if (rouletteOpen()) openRoulette();
         var tab = $(".tab[data-tab='" + app.tab + "']");
-        // A resize can both reveal the whole tab row and hide the tab that was
-        // selected — switchTab settles the fade and the scroll either way.
-        switchTab(tab && tab.offsetParent === null ? "queue" : app.tab);
+        // On wide screens the QR rail replaces the Invite tab.
+        if (tab && app.tab === "share" && !windowStage && tab.offsetParent === null) switchTab("queue");
       }, 200);
     });
 
@@ -5065,13 +5133,18 @@
     setupNameGate();
     setupLeaveConfirmation();
     setupStageControls();
+    if (global.ResizeObserver) {
+      var head = $("#view-room .room-head");
+      new ResizeObserver(function () {
+        $("#view-room").style.setProperty("--head-height", head.offsetHeight + "px");
+      }).observe(head);
+    }
     setupYouTubeAccount();
     setupTVPerformance();
     setupSearchKeyboard();
     setupPanelScroll();
     setupBackdrop();
     setupUpdateUI();
-    switchTab("queue");
     startLocalClock();
     startCurfewWatch();
     setupInstall();

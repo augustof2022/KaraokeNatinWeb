@@ -128,8 +128,11 @@ room while the host browser is closed would require an always-running backend.
 
 ## Fullscreen and reconnecting
 
-Use the fullscreen button on the host video. When guests request to join, the
-host can allow or decline them from the panel beside the fullscreen video.
+Choose **Fullscreen** on the host screen to see the room code and playback
+controls over the video. If the browser cannot put the whole stage in fullscreen,
+KaraokeNatin fills the current tab. Select **Exit fullscreen** or press Escape to
+return to the previous player size. The host can allow or decline join requests
+from the panel beside the fullscreen video.
 YouTube’s controls remain usable; the separate embedded player does not forward
 double-click or double-tap gestures to the room’s fullscreen control.
 
@@ -166,7 +169,12 @@ animations and limits background search checks during playback. Search may be
 slower, but YouTube playback and its controls remain independent. Idle search
 players are released after a short delay. You can turn this mode off at any time.
 
-Host playback controls and the fullscreen toggle sit below the windowed video.
+In the normal view, playback and view controls sit below the host video.
+Choose **Minimize player** to make more room for search and the queue. On wide
+screens, the video moves into a narrower column. On phones and portrait tablets,
+the controls sit beside a compact player above the tabs. **Restore player** brings
+the larger view back. Changing the view keeps the same YouTube player running.
+
 In fullscreen they share a bottom overlay, and the Up next row runs along the top.
 Pointer movement, a tap/click, a key press or keyboard focus reveals both; they hide
 after 10 seconds of inactivity, playing or paused. An active slider drag keeps them up.
@@ -174,8 +182,8 @@ If remote focus is on one of them as it hides, focus moves to its round toggle.
 Two faint round toggles, at the top and bottom centre, are always shown in fullscreen
 and show or hide the Up next row and the controls. The hide button (crossed-out eye)
 puts both away; after that, only the toggles bring them back until fullscreen ends.
-The fullscreen QR stays visible on the right, 80 pixels below the top edge (plus
-the device safe area), leaving YouTube's top menu icons visible. It allows clicks
+The fullscreen QR stays visible on the right, below the queue and YouTube's top
+menu icons. It allows clicks
 and taps through to the player beneath it. YouTube controls the location of its
 own quality/settings menu; the app cannot move that cross-origin menu.
 Keep the host tab in the foreground. If it still pauses, compare the same video
@@ -463,12 +471,12 @@ duration disagree wildly with the duration the search mirror gave for the song. 
 heuristic and it is used for exactly one thing, a label. Nothing skips, scores or advances
 on the strength of it, so being wrong costs a caption rather than somebody's turn. The Setup tab explains how ads work.
 
-Choose **Host with YouTube account** to open the optional setup panel. **Open YouTube
+Open **YouTube account (optional)** under **Host a room** for account setup. **Open YouTube
 to sign in** opens YouTube in a separate tab; sign in there using the same host device,
 browser, and browser profile, then return and choose **Continue to host**. The panel is
 also available in the room's **Setup** tab.
 
-**Host without signing in** starts immediately. It uses the browser's current YouTube
+**Start hosting** starts a room immediately. It uses the browser's current YouTube
 session; it does not log out an account already signed in. For YouTube guest playback,
 use a separate signed-out browser profile. Room guests do not need Google accounts.
 
@@ -516,15 +524,15 @@ is a button at the bottom that erases the lot.
   the one on a phone and the drag API has never worked with touch. The drop sends the index
   it landed on, not a swap of two rows: the queue is live, somebody else's song can arrive
   mid-gesture, and the nearest slot is a better answer than refusing the drop.
-- **Icon tabs.** Eight labels never fitted a phone or the host's side column, and the row
-  that scrolled to hold them hid half of itself behind a fade. A drawing is the same width in
-  every language; the selected tab is captioned underneath, which is what a bare icon row
-  otherwise makes you guess at.
-- **The theme button** shows the theme you are *in* — a line-drawn sun in light, a filled
-  crescent in lamp-yellow in dark. Drawing the destination instead reads as a state
-  indicator that is lying about the state.
+- **Room tabs** have icons and text labels. They wrap into two rows in narrow
+  spaces, so you can reach every tool with a tap or the arrows on a TV remote.
+- **Theme** defaults to dark. Choose the sun to switch to light or the moon to
+  return to dark. The browser remembers your choice.
 - **Motion.** Every duration is roughly half as fast again as it was. A karaoke night is not
   an admin panel, and a panel that snaps into place pulls the eye off the person singing.
+
+The concert artwork and the Latin variable font are local files in
+`css/assets/`. [Plus Jakarta Sans](css/assets/Plus-Jakarta-Sans-OFL.txt) uses the SIL Open Font License.
 
 ## Install
 
@@ -599,8 +607,11 @@ npx playwright install chromium
 npm test
 ```
 
-The Pages workflow runs these checks before deploying, including a host and guest
-connected through a local test broker. A managed browser policy that disables
+The Pages workflow runs these checks before deploying. The local broker tests
+use native WebRTC data channels between browsers on the same machine. They
+use host candidates only, so they do not depend on public STUN or TURN servers.
+`peer-recovery-test.js` checks relay configuration separately.
+A managed browser policy that disables
 non-proxied WebRTC UDP can prevent those local peer connections in restricted
 cloud environments. This restriction does not affect static-file or PWA checks.
 

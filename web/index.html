@@ -1,13 +1,12 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>KaraokeNatin · browser karaoke room</title>
   <meta name="description" content="Turn any screen into a karaoke machine. Guests scan a QR code, search from their phones, and queue songs. No servers, no accounts." />
-  <meta name="theme-color" content="#f7f4fc" media="(prefers-color-scheme: light)" />
-  <meta name="theme-color" content="#120c24" media="(prefers-color-scheme: dark)" />
-  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#090912" />
+  <meta name="color-scheme" content="dark light" />
 
   <meta property="og:title" content="KaraokeNatin · browser karaoke room" />
   <meta property="og:description" content="One screen sings. Every phone is a remote." />
@@ -27,138 +26,169 @@
     (function () {
       try {
         var t = localStorage.getItem("kn.theme");
-        if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
-      } catch (e) { /* private mode — fall back to the system preference */ }
+        if (t === "light") {
+          document.documentElement.dataset.theme = t;
+          document.querySelector('meta[name="theme-color"]').content = "#f7f4fc";
+        }
+      } catch (e) { /* private mode — keep the stage dark */ }
     })();
   </script>
-  <link rel="stylesheet" href="css/app.css?v=2.9.0" />
+  <link rel="stylesheet" href="css/app.css?v=2.10.1" />
 </head>
 
 <body>
   <!-- ══════════════ HOME ══════════════ -->
-  <section id="view-home" class="view">
+  <div id="view-home" class="view">
     <header class="home-head">
-      <button class="theme-btn" data-theme-toggle aria-label="Switch theme"><span class="theme-icon" data-theme-icon></span></button>
+      <div class="home-wrap">
+        <div class="wordmark">
+          <svg viewBox="0 0 44 40" width="44" height="40" aria-hidden="true">
+            <defs><linearGradient id="sound" x2="1" y2="0">
+              <stop stop-color="#ff3287"/><stop offset=".45" stop-color="#ff51b7"/><stop offset="1" stop-color="#9874ff"/>
+            </linearGradient></defs>
+            <path d="M3 17v6 M9.3 11v18 M15.6 4v32 M22 12v16 M28.4 8v24 M34.7 14v12 M41 18v4"
+                  fill="none" stroke="url(#sound)" stroke-linecap="round" stroke-width="4.5"/>
+          </svg>
+          <span>Karaoke<b>Natin</b></span>
+        </div>
+        <nav aria-label="Home menu">
+          <button id="library-btn" title="Library">
+            <span data-icon="tab-library"></span><span class="nav-name">Library</span>
+            <span id="library-stats" class="sr-only"></span>
+          </button>
+          <button id="stats-btn" title="Statistics">
+            <span data-icon="stats"></span><span class="nav-name">Statistics</span>
+            <span id="stats-teaser" class="sr-only"></span>
+          </button>
+          <button id="guide-btn" title="How to play" aria-haspopup="dialog">
+            <span data-icon="help"></span><span class="nav-name">How to play</span>
+          </button>
+          <button class="theme-btn" data-theme-toggle aria-label="Switch theme"><span class="theme-icon" data-theme-icon></span></button>
+        </nav>
+      </div>
     </header>
 
-    <div class="hero">
-      <div class="mic" aria-hidden="true">
-        <svg viewBox="0 0 32 32"><rect x="13" y="3" width="6" height="14" rx="3" /><path class="mic-arc" d="M8 15a8 8 0 0 0 16 0" /><path class="mic-arc" d="M16 23v6" /><path class="mic-arc" d="M11 29h10" /></svg>
-      </div>
-      <h1>Karaoke<span>Natin</span></h1>
-      <p class="tagline">One screen sings. Every phone is a remote.</p>
-
-      <div id="install-bar" class="install-bar" hidden>
-        <div class="install-text">
-          <strong>Install KaraokeNatin</strong>
-          <span>Opens full-screen from your home screen.</span>
-        </div>
-        <div class="install-actions">
-          <button id="install-btn" class="btn btn-primary">Install</button>
-          <button id="install-dismiss" class="btn btn-quiet btn-sm" aria-label="Dismiss install prompt">Not now</button>
+    <main>
+      <div class="hero">
+        <div class="home-wrap">
+          <h1>Your night.<br /><span>Your stage.</span></h1>
+          <p class="tagline">One screen for karaoke. <span>Every phone is a remote.</span></p>
         </div>
       </div>
 
-      <div id="update-bar" class="install-bar" hidden>
-        <div class="install-text">
-          <strong>A new version is ready</strong>
-          <span id="update-text">Reload to pick up the latest KaraokeNatin.</span>
+      <div class="home-wrap home-actions">
+        <div id="update-bar" class="install-bar" hidden>
+          <div class="install-text">
+            <strong>A new version is ready</strong>
+            <span id="update-text">Reload to pick up the latest KaraokeNatin.</span>
+          </div>
+          <div class="install-actions">
+            <button id="update-apply" class="btn btn-primary">Reload now</button>
+            <button id="update-later" class="btn btn-quiet btn-sm">Later</button>
+          </div>
         </div>
-        <div class="install-actions">
-          <button id="update-apply" class="btn btn-primary">Reload now</button>
-          <button id="update-later" class="btn btn-quiet btn-sm">Later</button>
-        </div>
-      </div>
 
-      <div id="resume" class="resume" hidden>
-        <p id="resume-text"></p>
-        <div class="resume-actions">
-          <button id="resume-btn" class="btn btn-primary">Reopen it</button>
-          <button id="resume-dismiss" class="btn btn-quiet">Discard</button>
+        <div id="resume" class="resume" hidden>
+          <p id="resume-text"></p>
+          <div class="resume-actions">
+            <button id="resume-btn" class="btn btn-primary">Reopen it</button>
+            <button id="resume-dismiss" class="btn btn-quiet">Discard</button>
+          </div>
         </div>
-      </div>
 
-      <div class="choices">
-        <div class="choice choice-host">
-          <h2>Host</h2>
-          <p>Open this on the big screen.</p>
-          <button id="host-youtube-btn" class="btn btn-primary btn-big" aria-controls="youtube-setup-home">Host with YouTube account</button>
-          <button id="host-btn" class="btn btn-ghost btn-big">Host without signing in</button>
-          <p>No account required. Playback uses this browser’s YouTube session.</p>
-          <details id="youtube-setup-home" class="youtube-account">
-            <summary>YouTube account (optional)</summary>
-            <p>Have YouTube Premium? Open YouTube on this host device and sign in using
-              the same browser profile, then return to this tab.</p>
-            <p>Premium only applies if YouTube recognizes your signed-in session.
-              Browser settings may prevent this, so ad-free playback is not guaranteed.
-              KaraokeNatin cannot check your account or Premium status.</p>
-            <p>To play as a YouTube guest, use a separate signed-out browser profile.
-              Skipping sign-in here does not sign you out of YouTube.</p>
-            <div class="youtube-account-actions">
-              <a class="btn btn-ghost youtube-sign-in" href="https://www.youtube.com/"
-                 target="_blank" rel="noopener noreferrer">Open YouTube to sign in</a>
-              <button id="host-account-continue" type="button" class="btn btn-primary">Continue to host</button>
-              <button type="button" class="btn btn-quiet" data-youtube-skip>Skip for now</button>
+        <div class="choices">
+          <section class="choice choice-host" aria-labelledby="host-title">
+            <div class="choice-head">
+              <span class="choice-icon" data-icon="screen"></span>
+              <div>
+                <h2 id="host-title">Host a room</h2>
+                <p>Play karaoke on this screen.</p>
+              </div>
             </div>
-          </details>
+            <details id="youtube-setup-home" class="youtube-account">
+              <summary id="host-youtube-btn"><span data-icon="youtube"></span>YouTube account (optional)<span data-icon="chevron-down"></span></summary>
+              <p>Have YouTube Premium? Open YouTube on this host device and sign in using
+                the same browser profile, then return to this tab.</p>
+              <p>Premium only applies if YouTube recognizes your signed-in session.
+                Browser settings may prevent this, so ad-free playback is not guaranteed.
+                KaraokeNatin cannot check your account or Premium status.</p>
+              <p>To play as a YouTube guest, use a separate signed-out browser profile.
+                Skipping sign-in here does not sign you out of YouTube.</p>
+              <div class="youtube-account-actions">
+                <a class="btn btn-ghost youtube-sign-in" href="https://www.youtube.com/"
+                   target="_blank" rel="noopener noreferrer">Open YouTube to sign in</a>
+                <button id="host-account-continue" type="button" class="btn btn-primary">Continue to host</button>
+                <button type="button" class="btn btn-quiet" data-youtube-skip>Skip for now</button>
+              </div>
+            </details>
+            <button id="host-btn" class="btn choice-action" data-dpad-home>Start hosting <span data-icon="arrow-right"></span></button>
+          </section>
+
+          <section class="choice choice-join" aria-labelledby="join-title">
+            <div class="choice-head">
+              <span class="choice-icon" data-icon="phone"></span>
+              <div>
+                <h2 id="join-title">Join a room</h2>
+                <p>Scan the QR or use a room code.</p>
+              </div>
+            </div>
+            <form id="join-form" class="join-form">
+              <label>
+                <span data-icon="person"></span>
+                <input id="join-name" type="text" maxlength="24" placeholder="Your name" enterkeyhint="next"
+                       autocomplete="nickname" required aria-label="Your name" />
+              </label>
+              <label>
+                <span data-icon="hash"></span>
+                <input id="join-code" type="text" autocapitalize="characters" enterkeyhint="go"
+                       autocomplete="off" spellcheck="false" maxlength="6" placeholder="Room code"
+                       required aria-label="Room code" />
+              </label>
+              <button type="submit" class="btn choice-action">Join room <span data-icon="arrow-right"></span></button>
+            </form>
+          </section>
         </div>
-
-        <div class="choice">
-          <h2>Join</h2>
-          <p>Scan the QR, or type the code.</p>
-          <form id="join-form" class="join-form">
-            <input id="join-name" type="text" maxlength="24" placeholder="Your name"
-                   autocomplete="nickname" required aria-label="Your name" />
-            <input id="join-code" type="text" inputmode="latin" autocapitalize="characters"
-                   autocomplete="off" spellcheck="false" maxlength="6" placeholder="ABC123"
-                   required aria-label="Room code" />
-            <button type="submit" class="btn btn-ghost">Join</button>
-          </form>
-        </div>
-
-        <button id="library-btn" class="library-cta">
-          <span class="library-cta-main">
-            <span class="library-cta-title">Library</span>
-            <span id="library-stats" class="muted-inline"></span>
-          </span>
-          <span class="library-cta-go" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" class="i" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.6 12h14" /><path d="M13 6.4l5.6 5.6L13 17.6" /></svg></span>
-        </button>
-
-        <button id="stats-btn" class="library-cta">
-          <span class="library-cta-main">
-            <span class="library-cta-title">Statistics</span>
-            <span id="stats-teaser" class="muted-inline"></span>
-          </span>
-          <span class="library-cta-go" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" class="i" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.6 12h14" /><path d="M13 6.4l5.6 5.6L13 17.6" /></svg></span>
-        </button>
       </div>
+    </main>
 
-      <ul class="trust">
-        <li>Community-run</li>
-        <li>No servers</li>
-        <li>No accounts</li>
-        <li>Zero data retention</li>
-        <li>Plug and play</li>
-      </ul>
-    </div>
-
-    <footer class="home-foot">
-      <button class="linklike disclaimer-open">Disclaimer</button> ·
-      <a href="https://github.com/nojukuramu/KaraokeNatin" rel="noopener">desktop original</a> ·
-      <a href="https://github.com/augustof2022/KaraokeNatinWeb" rel="noopener">fork source</a> ·
-      <a href="https://buymeacoffee.com/noju" target="_blank" rel="noopener">buy me a coffee</a>
+    <footer class="home-foot home-wrap">
+      <div id="install-bar" hidden>
+        <button id="install-btn"><span data-icon="download"></span>Install app</button>
+        <button id="install-dismiss" aria-label="Dismiss install prompt" title="Dismiss install prompt" data-icon="close"></button>
+      </div>
+      <div class="home-links">
+        <button class="disclaimer-open">Disclaimer</button>
+        <a href="https://github.com/nojukuramu/KaraokeNatin" rel="noopener">Desktop app</a>
+        <a href="https://github.com/augustof2022/KaraokeNatinWeb" rel="noopener">Source code</a>
+        <a href="https://buymeacoffee.com/noju" target="_blank" rel="noopener"><span data-icon="heart"></span>Buy me a coffee</a>
+      </div>
       <p class="version-line">
         <span id="app-version"></span>
-        <button id="update-check" class="linklike" hidden>Check for updates</button>
+        <button id="update-check" hidden>Check for updates</button>
       </p>
     </footer>
-  </section>
+  </div>
+
+  <div id="guide" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="guide-title">
+      <button class="modal-close" id="guide-close" aria-label="Close" data-icon="close"></button>
+      <h2 id="guide-title">How to play</h2>
+      <h3>1. Start on the big screen</h3>
+      <p>Select <strong>Start hosting</strong> on the TV, tablet or computer that will play the videos. No sign-in is required. Keep this screen open.</p>
+      <h3>2. Join from a phone</h3>
+      <p>Scan the host’s QR code with your camera, or open KaraokeNatin and enter your name and the six-character room code.</p>
+      <h3>3. Pick a song</h3>
+      <p>Open <strong>Search</strong>, type a song title or paste a YouTube link, then select <strong>Add</strong>. Check <strong>Queue</strong> to see who sings next.</p>
+      <h3>Using a TV remote?</h3>
+      <p>Move with the arrows and press OK to select. In fullscreen, use the round arrows to show or hide the queue and playback controls.</p>
+    </div>
+  </div>
 
   <!-- ══════════════ LIBRARY (standalone) ══════════════ -->
-  <section id="view-library" class="view" hidden>
+  <main id="view-library" class="view" hidden>
     <header class="room-head">
       <div class="head-left">
-        <strong class="code code-plain">Library</strong>
+        <h1 class="code code-plain"><span data-icon="tab-library"></span>Library</h1>
       </div>
       <div class="head-right">
         <button class="theme-btn" data-theme-toggle aria-label="Switch theme"><span class="theme-icon" data-theme-icon></span></button>
@@ -167,13 +197,13 @@
     </header>
     <div id="search-slot-library"></div>
     <div id="library-slot-standalone"></div>
-  </section>
+  </main>
 
   <!-- ══════════════ STATISTICS (standalone) ══════════════ -->
-  <section id="view-stats" class="view" hidden>
+  <main id="view-stats" class="view" hidden>
     <header class="room-head">
       <div class="head-left">
-        <strong class="code code-plain">Statistics</strong>
+        <h1 class="code code-plain"><span data-icon="stats"></span>Statistics</h1>
       </div>
       <div class="head-right">
         <button class="theme-btn" data-theme-toggle aria-label="Switch theme"><span class="theme-icon" data-theme-icon></span></button>
@@ -184,35 +214,34 @@
     <p class="stats-privacy">
       <span class="stats-privacy-ico" data-icon="shield" aria-hidden="true"></span>
       <span>
-        <strong>Everything here is stored on this device only.</strong>
-        It is written to this browser's local storage as you sing and is never uploaded,
-        shared, or seen by us — there is no account and no server to send it to. Clearing
-        your browser data clears this page with it.
+        <strong>Stored on this device only.</strong>
+        Your statistics are never uploaded. Clearing your browser data erases them.
       </span>
     </p>
 
     <div id="stats-empty" class="stats-empty" hidden>
-      <p class="stats-empty-title">Nothing to show yet</p>
-      <p class="stats-empty-sub">Join a room and finish a song. Your scores will start collecting here.</p>
+      <span class="empty-icon" data-icon="tab-scores"></span>
+      <p class="stats-empty-title">No scores yet</p>
+      <p class="stats-empty-sub">Finish a song in a room to see your first score.</p>
     </div>
 
     <div id="stats-body">
       <div id="stats-cards" class="stat-grid"></div>
 
-      <h3 class="side-h">Games</h3>
+      <h2 class="side-h">Games</h2>
       <div id="stats-games" class="stat-games"></div>
 
-      <h3 class="side-h">Your sessions</h3>
+      <h2 class="side-h">Your sessions</h2>
       <ul id="stats-sessions" class="list"></ul>
 
-      <h3 class="side-h">Recent songs</h3>
+      <h2 class="side-h">Recent songs</h2>
       <ul id="stats-songs" class="list"></ul>
     </div>
 
     <div class="stats-foot">
       <button id="stats-clear" class="btn btn-quiet btn-sm">Erase my statistics</button>
     </div>
-  </section>
+  </main>
 
   <div id="leave-room-confirm" class="modal-backdrop" hidden>
     <div class="modal modal-sm" role="dialog" aria-modal="true"
@@ -257,7 +286,7 @@
   <!-- Search block, moved between the room's Search tab and the library view. -->
   <div id="search-root" class="search-root" hidden>
     <form id="search-form" class="search-form">
-      <input id="q" type="search" placeholder="Song, artist, or a YouTube link"
+      <input id="q" type="search" placeholder="Song, artist or YouTube link"
              autocomplete="off" aria-label="Search for a song" />
       <button type="submit" class="btn btn-primary">Search</button>
     </form>
@@ -314,22 +343,22 @@
 
   <!-- Library markup lives here once and is moved into whichever slot is showing. -->
   <div id="library-root" class="library" hidden>
-    <div class="lib-tabs" role="tablist">
-      <button class="lib-tab on" data-libtab="songs" role="tab" aria-selected="true">
+    <div class="lib-tabs" role="tablist" aria-label="Library">
+      <button class="lib-tab on" id="lib-tab-songs" data-libtab="songs" aria-controls="lib-panel-songs" role="tab" aria-selected="true">
         Saved <span id="lib-song-count" class="badge">0</span>
       </button>
-      <button class="lib-tab" data-libtab="playlists" role="tab" aria-selected="false">
+      <button class="lib-tab" id="lib-tab-playlists" data-libtab="playlists" aria-controls="lib-panel-playlists" role="tab" aria-selected="false">
         Playlists <span id="lib-list-count" class="badge">0</span>
       </button>
     </div>
 
     <!-- saved songs -->
-    <div class="lib-panel" data-libpanel="songs">
+    <div class="lib-panel" id="lib-panel-songs" data-libpanel="songs" role="tabpanel" aria-labelledby="lib-tab-songs">
       <ul id="lib-songs" class="list"></ul>
     </div>
 
     <!-- playlists -->
-    <div class="lib-panel" data-libpanel="playlists" hidden>
+    <div class="lib-panel" id="lib-panel-playlists" data-libpanel="playlists" role="tabpanel" aria-labelledby="lib-tab-playlists" hidden>
       <div id="lib-playlists"></div>
       <form id="new-playlist-form" class="new-playlist">
         <input id="new-playlist-name" type="text" maxlength="60" placeholder="New playlist name"
@@ -349,8 +378,8 @@
   <!-- Name gate: a room is a shared queue, so every guest arrives with a name -->
   <div id="name-gate" class="modal-backdrop" hidden>
     <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="name-gate-title">
-      <h2 id="name-gate-title">What should we call you?</h2>
-      <p class="gate-sub">Your name rides along with every song you queue, so the room knows whose turn it is.</p>
+      <h2 id="name-gate-title">What’s your name?</h2>
+      <p class="gate-sub">Your name appears next to your songs in the queue.</p>
       <form id="name-gate-form" class="gate-form">
         <input id="name-gate-input" type="text" maxlength="24" placeholder="Your name"
                autocomplete="nickname" required aria-label="Your name" />
@@ -486,19 +515,20 @@
   </div>
 
   <!-- ══════════════ ROOM ══════════════ -->
-  <section id="view-room" class="view" hidden>
+  <main id="view-room" class="view" hidden>
     <header class="room-head">
       <div class="head-left">
-        <span class="label">room</span>
-        <strong id="room-code" class="code">------</strong>
-        <span id="conn" class="conn">offline</span>
+        <span class="room-mark" data-icon="wave" aria-hidden="true"></span>
+        <h1 class="room-name"><span class="label">Room</span> <span id="room-code" class="code">------</span></h1>
+        <button id="copy-room" class="icon-btn" aria-label="Copy invite link" title="Copy invite link" data-icon="link"></button>
+        <span id="conn" class="conn" role="status">offline</span>
         <button id="retry-btn" class="btn btn-quiet btn-sm" hidden>Retry</button>
       </div>
       <div class="head-right">
         <span class="pill" title="Connected guests"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" class="i" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9.3" cy="8.4" r="3.3" /><path d="M3.4 19.4a5.9 5.9 0 0 1 11.8 0" /><path d="M16.4 5.6a3.3 3.3 0 0 1 0 5.6" /><path d="M17.6 13.9a5.9 5.9 0 0 1 3 5.5" /></svg><span id="guest-count">0</span></span>
         <span class="pill host-only" title="Signalling brokers online"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" class="i" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1.9" fill="currentColor" stroke="none" /><path d="M8.5 15.5a5 5 0 0 1 0-7" /><path d="M15.5 8.5a5 5 0 0 1 0 7" /><path d="M5.8 18.2a8.8 8.8 0 0 1 0-12.4" /><path d="M18.2 5.8a8.8 8.8 0 0 1 0 12.4" /></svg><span id="broker-count">0</span></span>
         <button class="theme-btn" data-theme-toggle aria-label="Switch theme"><span class="theme-icon" data-theme-icon></span></button>
-        <button id="leave-btn" class="btn btn-quiet btn-sm">Leave</button>
+        <button id="leave-btn" class="btn btn-quiet btn-sm"><span data-icon="leave"></span>Leave</button>
       </div>
     </header>
 
@@ -523,7 +553,7 @@
     <div class="room-body">
       <div class="stage-col" data-dpad-group>
         <!-- host-only video stage -->
-        <div id="stage" class="stage host-only" tabindex="0" data-dpad-skip aria-label="Video screen. Focus or interact to show playback controls.">
+        <div id="stage" class="stage host-only" role="group" tabindex="0" data-dpad-skip aria-label="Video screen. Focus or interact to show playback controls.">
           <div id="yt-mount" class="yt-mount">
             <button id="tap-to-play" class="tap-to-play" hidden>
               <span class="tap-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" class="i" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5.2v13.6L19 12z" fill="currentColor" stroke-linejoin="round" /></svg></span>
@@ -537,14 +567,15 @@
           <!-- Nothing queued: the stage itself becomes the search box, so the
                host screen is never a black rectangle with no way forward. -->
           <div id="stage-idle" class="stage-idle" hidden>
-            <p class="stage-idle-title">Nothing playing</p>
+            <span class="stage-wave" data-icon="wave"></span>
+            <p class="stage-idle-title">Pick a song</p>
             <form id="stage-search" class="stage-search">
-              <input id="stage-q" type="search" placeholder="Search a song to start the night…"
+              <input id="stage-q" data-dpad-home type="search" placeholder="Song or artist"
                      autocomplete="off" aria-label="Search for a song" />
               <button type="submit" class="btn btn-primary">Search</button>
             </form>
-            <p class="stage-idle-hint">Or add one from any phone in the room.</p>
-            <p class="stage-idle-fs">Search from your phone — scan the code in the corner to join.</p>
+            <p class="stage-idle-hint">Guests can add songs from their phones.</p>
+            <p class="stage-idle-fs">Scan the QR code to join and add songs from your phone.</p>
           </div>
 
           <!-- The score, and the once-a-night 10pm warning. Both live inside
@@ -633,7 +664,9 @@
         <!-- The same controls move into the stage only while it is fullscreen. -->
         <div id="stage-controls-home" class="host-only">
           <div id="stage-controls" class="stage-controls" role="group" aria-label="Screen controls">
+            <div id="fs-title" class="fs-title"></div>
             <div id="stage-transport-slot" class="stage-transport-slot"></div>
+            <button id="mini-btn" class="fs-btn" type="button" title="Minimize player" aria-label="Minimize player" aria-pressed="false" data-icon="mini"></button>
             <button id="hide-controls-btn" class="fs-btn fs-hide-btn" type="button" title="Hide controls" aria-label="Hide controls" data-icon="eye-off"></button>
             <button id="fs-btn" class="fs-btn" title="Fullscreen" aria-label="Toggle fullscreen"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" class="i" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V5.6A1.6 1.6 0 0 1 5.6 4H9" /><path d="M15 4h3.4A1.6 1.6 0 0 1 20 5.6V9" /><path d="M20 15v3.4a1.6 1.6 0 0 1-1.6 1.6H15" /><path d="M9 20H5.6A1.6 1.6 0 0 1 4 18.4V15" /></svg></button>
           </div>
@@ -667,69 +700,82 @@
           <div id="rail-body" class="rail-body">
             <canvas id="qr-rail" class="qr" aria-label="QR code with the join link"></canvas>
             <div class="rail-meta">
-              <p class="rail-hint">Point a phone camera here to join <span id="room-code-3" class="sr-only"></span></p>
+              <strong>Scan to join</strong>
+              <p class="rail-hint">Use your phone camera to join<span id="room-code-3" class="sr-only"></span>.</p>
+              <button id="rail-share" class="btn btn-quiet btn-sm"><span data-icon="link"></span>Share link</button>
             </div>
           </div>
           <button id="rail-toggle" class="rail-toggle" aria-expanded="true" aria-controls="rail-body">
-            <span class="rail-toggle-label">Invite</span>
+            <span class="rail-toggle-label">Invite singers</span>
+            <span data-icon="chevron-up"></span>
           </button>
         </aside>
 
-        <!-- Icons rather than words: eight labels never fitted a phone or the
-             host's side column, and the row that scrolled to hold them hid
-             half of itself. Every button still carries its name for a screen
-             reader and as a tooltip, and the selected one is captioned below
-             the strip so nobody has to guess from the drawing alone. -->
-        <nav class="tabs" role="tablist" data-dpad-row>
-          <button class="tab on" data-tab="queue" role="tab" aria-selected="true" aria-label="Queue" title="Queue">
+        <div class="tabs" role="tablist" aria-label="Room tools" data-dpad-row>
+          <button class="tab on" id="tab-queue" data-tab="queue" role="tab" aria-controls="panel-queue" aria-selected="true" title="Queue">
             <span class="tab-ico" data-icon="tab-queue" aria-hidden="true"></span>
+            <span>Queue</span>
             <span id="queue-count" class="badge">0</span>
           </button>
-          <button class="tab" data-tab="search" role="tab" aria-selected="false" aria-label="Search" title="Search">
+          <button class="tab" id="tab-search" data-tab="search" role="tab" aria-controls="panel-search" aria-selected="false" title="Search">
             <span class="tab-ico" data-icon="tab-search" aria-hidden="true"></span>
+            <span>Search</span>
           </button>
-          <button class="tab" data-tab="library" role="tab" aria-selected="false" aria-label="Library" title="Library">
+          <button class="tab" id="tab-library" data-tab="library" role="tab" aria-controls="panel-library" aria-selected="false" title="Library">
             <span class="tab-ico" data-icon="tab-library" aria-hidden="true"></span>
+            <span>Library</span>
           </button>
-          <button class="tab" data-tab="games" role="tab" aria-selected="false" aria-label="Games" title="Games">
+          <button class="tab" id="tab-games" data-tab="games" role="tab" aria-controls="panel-games" aria-selected="false" title="Games">
             <span class="tab-ico" data-icon="tab-games" aria-hidden="true"></span>
+            <span>Games</span>
             <span id="games-count" class="badge" hidden>0</span>
           </button>
-          <button class="tab tab-scores" data-tab="scores" role="tab" aria-selected="false" aria-label="Scores" title="Scores">
+          <button class="tab tab-scores" id="tab-scores" data-tab="scores" role="tab" aria-controls="panel-scores" aria-selected="false" title="Scores">
             <span class="tab-ico" data-icon="tab-scores" aria-hidden="true"></span>
+            <span>Scores</span>
           </button>
-          <button class="tab" data-tab="singers" role="tab" aria-selected="false" aria-label="Singers" title="Singers">
+          <button class="tab" id="tab-singers" data-tab="singers" role="tab" aria-controls="panel-singers" aria-selected="false" title="Singers">
             <span class="tab-ico" data-icon="tab-singers" aria-hidden="true"></span>
+            <span>Singers</span>
             <span id="pending-count" class="badge badge-alert" hidden>0</span>
           </button>
-          <button class="tab host-tab" data-tab="config" role="tab" aria-selected="false" aria-label="Setup" title="Setup">
+          <button class="tab host-tab" id="tab-config" data-tab="config" role="tab" aria-controls="panel-config" aria-selected="false" title="Setup">
             <span class="tab-ico" data-icon="tab-setup" aria-hidden="true"></span>
+            <span>Setup</span>
           </button>
-          <button class="tab tab-invite" data-tab="share" role="tab" aria-selected="false" aria-label="Invite" title="Invite">
+          <button class="tab tab-invite" id="tab-share" data-tab="share" role="tab" aria-controls="panel-share" aria-selected="false" title="Invite">
             <span class="tab-ico" data-icon="tab-invite" aria-hidden="true"></span>
+            <span>Invite</span>
           </button>
-        </nav>
-        <p id="tab-caption" class="tab-caption">Queue</p>
+        </div>
 
         <div class="panels">
           <!-- queue -->
-          <div class="panel" data-panel="queue">
+          <div class="panel" id="panel-queue" data-panel="queue" role="tabpanel" aria-labelledby="tab-queue">
+            <div class="queue-heading">
+              <h2>Up next</h2>
+              <button id="clear-btn" class="btn btn-quiet btn-sm clear"><span data-icon="trash"></span>Clear queue</button>
+            </div>
             <ul id="queue" class="list"></ul>
-            <button id="clear-btn" class="btn btn-quiet btn-sm clear">Clear queue</button>
+            <div id="queue-empty" class="queue-empty">
+              <span data-icon="music"></span>
+              <strong>Your queue is empty</strong>
+              <button id="find-song" class="btn btn-ghost"><span data-icon="tab-search"></span>Find a song</button>
+            </div>
           </div>
 
           <!-- search -->
-          <div class="panel" data-panel="search" hidden>
+          <div class="panel" id="panel-search" data-panel="search" role="tabpanel" aria-labelledby="tab-search" hidden>
             <div id="search-slot-room"></div>
           </div>
 
           <!-- library -->
-          <div class="panel" data-panel="library" hidden>
+          <div class="panel" id="panel-library" data-panel="library" role="tabpanel" aria-labelledby="tab-library" hidden>
             <div id="library-slot-room"></div>
           </div>
 
           <!-- games -->
-          <div class="panel" data-panel="games" hidden>
+          <div class="panel" id="panel-games" data-panel="games" role="tabpanel" aria-labelledby="tab-games" hidden>
             <!-- A compact tile per game, so the tab stays a menu however many
                  land here. The roulette itself opens from it: as an overlay on
                  a phone, and beside the player rather than over it on a screen
@@ -754,16 +800,16 @@
           </div>
 
           <!-- scores -->
-          <div class="panel" data-panel="scores" hidden>
+          <div class="panel" id="panel-scores" data-panel="scores" role="tabpanel" aria-labelledby="tab-scores" hidden>
             <ol id="board" class="board"></ol>
-            <h3 class="side-h">Recent</h3>
+            <h2 class="side-h">Recent</h2>
             <ul id="score-log" class="list"></ul>
           </div>
 
           <!-- singers -->
-          <div class="panel" data-panel="singers" hidden>
+          <div class="panel" id="panel-singers" data-panel="singers" role="tabpanel" aria-labelledby="tab-singers" hidden>
             <div id="lobby" hidden>
-              <h3 class="side-h side-h-alert">Waiting to be let in</h3>
+              <h2 class="side-h side-h-alert">Waiting to be let in</h2>
               <ul id="pending" class="list"></ul>
             </div>
             <ul id="singers" class="list"></ul>
@@ -771,7 +817,7 @@
           </div>
 
           <!-- configuration (host and co-hosts) -->
-          <div class="panel" data-panel="config" hidden>
+          <div class="panel" id="panel-config" data-panel="config" role="tabpanel" aria-labelledby="tab-config" hidden>
             <div class="config">
               <div class="host-only">
                 <label class="cfg">
@@ -915,11 +961,11 @@
           </div>
 
           <!-- invite -->
-          <div class="panel" data-panel="share" hidden>
+          <div class="panel" id="panel-share" data-panel="share" role="tabpanel" aria-labelledby="tab-share" hidden>
             <div class="share">
               <canvas id="qr" class="qr" aria-label="QR code with the join link"></canvas>
               <p id="qr-fallback" class="status" hidden>QR could not be drawn — use the code or link below.</p>
-              <p class="share-code" aria-label="Room code"><span id="room-code-2"></span></p>
+              <p class="share-code"><span class="sr-only">Room code </span><span id="room-code-2"></span></p>
               <p class="share-url"><span id="share-url"></span></p>
               <div class="share-actions">
                 <button id="copy-btn" class="btn btn-ghost">Copy link</button>
@@ -945,26 +991,26 @@
         </div>
       </div>
     </div>
-  </section>
+  </main>
 
   <div id="toasts" class="toasts" aria-live="polite"></div>
 
-  <script src="js/icons.js?v=2.9.0"></script>
-  <script src="js/sound.js?v=2.9.0"></script>
-  <script src="js/fx.js?v=2.9.0"></script>
-  <script src="js/stats.js?v=2.9.0"></script>
-  <script src="js/games.js?v=2.9.0"></script>
-  <script src="js/qr.js?v=2.9.0"></script>
-  <script src="js/connection-config.js?v=2.9.0"></script>
-  <script src="js/peer.js?v=2.9.0"></script>
-  <script src="js/search.js?v=2.9.0"></script>
-  <script src="js/library.js?v=2.9.0"></script>
-  <script src="js/room.js?v=2.9.0"></script>
-  <script src="js/player.js?v=2.9.0"></script>
-  <script src="js/embed.js?v=2.9.0"></script>
-  <script src="js/dpad.js?v=2.9.0"></script>
-  <script src="js/osk.js?v=2.9.0"></script>
-  <script src="js/backdrop.js?v=2.9.0"></script>
-  <script src="js/app.js?v=2.9.0"></script>
+  <script src="js/icons.js?v=2.10.1"></script>
+  <script src="js/sound.js?v=2.10.1"></script>
+  <script src="js/fx.js?v=2.10.1"></script>
+  <script src="js/stats.js?v=2.10.1"></script>
+  <script src="js/games.js?v=2.10.1"></script>
+  <script src="js/qr.js?v=2.10.1"></script>
+  <script src="js/connection-config.js?v=2.10.1"></script>
+  <script src="js/peer.js?v=2.10.1"></script>
+  <script src="js/search.js?v=2.10.1"></script>
+  <script src="js/library.js?v=2.10.1"></script>
+  <script src="js/room.js?v=2.10.1"></script>
+  <script src="js/player.js?v=2.10.1"></script>
+  <script src="js/embed.js?v=2.10.1"></script>
+  <script src="js/dpad.js?v=2.10.1"></script>
+  <script src="js/osk.js?v=2.10.1"></script>
+  <script src="js/backdrop.js?v=2.10.1"></script>
+  <script src="js/app.js?v=2.10.1"></script>
 </body>
 </html>

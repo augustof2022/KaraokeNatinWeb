@@ -30,6 +30,79 @@ const PLAYER = `KN.player.create = function (id) {
   return Promise.resolve(player);
 };`;
 
+async function checkHome(page, origin) {
+  await page.goto(origin);
+  await page.evaluate(() => document.fonts.ready);
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "host-btn", "the remote starts on the host action");
+  await page.locator("#guide-btn").click();
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator("#guide").isHidden(), true);
+  assert.equal(await page.evaluate(() => document.activeElement.id), "guide-btn");
+  for (const [width, height] of [[1920, 1080], [1280, 720], [768, 1024], [844, 390], [390, 844], [320, 568]]) {
+    await page.setViewportSize({ width, height });
+    for (const selector of ["#host-btn", "#join-form button"]) {
+      const r = await page.locator(selector).boundingBox();
+      assert.ok(r && r.x >= 0 && r.y >= 0 && r.x + r.width <= width && r.y + r.height <= height,
+        `${selector} is reachable without scrolling at ${width}x${height}`);
+    }
+  }
+  await page.locator("#host-btn").click();
+  await page.locator("#stage-q").click();
+  await page.locator("#search-osk .osk-key[data-key=a]").click();
+  assert.equal(await page.locator("#q").inputValue(), "a", "the idle stage opens the room keyboard on the first tap");
+  console.log("  ok   home actions, remote focus, help and first-tap search work across screen sizes");
+}
+
+async function checkPlayerModes(page) {
+  const mini = page.locator("#mini-btn");
+  const full = page.locator("#fs-btn");
+  const frame = page.locator("#yt-frame");
+  const normal = await frame.boundingBox();
+  await mini.click();
+  assert.equal(await mini.getAttribute("aria-pressed"), "true");
+  assert.ok((await frame.boundingBox()).width < normal.width, "minimize makes room for the queue");
+  await full.click();
+  await page.waitForFunction(() => document.fullscreenElement === document.getElementById("stage"));
+  await page.waitForSelector("#stage #stage-controls");
+  assert.equal(await mini.isHidden(), true, "only exit fullscreen is offered on the full stage");
+  await full.click();
+  await page.waitForSelector("#stage-controls-home #mini-btn");
+  assert.equal(await mini.getAttribute("aria-pressed"), "true", "exit returns to minimized playback");
+
+  // Model browsers that only allow a video, not an entire element, to go fullscreen.
+  await page.evaluate(() => {
+    const stage = document.getElementById("stage");
+    stage.requestFullscreen = stage.webkitRequestFullscreen = undefined;
+    KN.app.state.queue.push({ sid:"two", id:"bbbbbbbbbbb", title:"Up next", duration:180 });
+    KN.refresh();
+  });
+  for (const [width, height] of [[1920, 1080], [820, 1180], [844, 390], [390, 844], [320, 568]]) {
+    const size = `${width}x${height}`;
+    await page.setViewportSize({ width, height });
+    const video = await frame.boundingBox();
+    assert.ok(video.width >= 200 && video.height >= 200, `${size}: video is usable when minimized`);
+    const tools = await page.locator(".tabs").boundingBox();
+    assert.ok(tools.y + tools.height <= height && tools.x + tools.width <= width, `${size}: tools fit`);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, `${size}: no horizontal scroll`);
+    await full.click();
+    await page.waitForSelector("#stage #stage-controls");
+    const stage = await page.locator("#stage").boundingBox();
+    assert.deepEqual(stage, { x:0, y:0, width, height }, `${size}: the fallback fills the browser`);
+    const strip = await page.locator("#fs-queue").boundingBox();
+    const qr = await page.locator("#fs-join").boundingBox();
+    const controls = await page.locator("#stage-controls").boundingBox();
+    assert.ok(strip.y + strip.height <= qr.y && qr.y + qr.height <= controls.y, `${size}: the queue, QR and controls do not overlap`);
+    await page.keyboard.press("Escape");
+    assert.equal(await full.getAttribute("aria-pressed"), "false");
+    assert.equal(await mini.getAttribute("aria-pressed"), "true");
+  }
+  await mini.click();
+  assert.equal(await mini.getAttribute("aria-pressed"), "false");
+  assert.ok((await frame.boundingBox()).width > 250, "restore expands the phone player");
+  console.log("  ok   minimize, restore, native fullscreen and browser fallback keep the player in place");
+}
+
 async function main() {
   const site = http.createServer((req, res) => {
     const rel = req.url.split("?")[0].replace(/^\/+/, "") || "index.html";
@@ -46,6 +119,10 @@ async function main() {
     for (const legacy of [true, false]) {
       const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, serviceWorkers: "block" });
       await context.addInitScript(() => {
+        const d = new Date();
+        localStorage.setItem("kn:curfew", [d.getFullYear(), d.getMonth() + 1, d.getDate()].join("-"));
+        localStorage.setItem("kn:osk", "1");
+        if (location.hash !== "#/host") return;
         localStorage.setItem("kn:host", JSON.stringify({
           at:Date.now(), code:"ABC234", token:"test", queue:[],
           now:{ sid:"one", id:"aaaaaaaaaaa", title:"Test song", duration:240 },
@@ -70,7 +147,9 @@ async function main() {
       const page = await context.newPage();
       const errors = [];
       page.on("pageerror", e => errors.push(e.message));
-      await page.goto(origin + "/#/host");
+      page.setDefaultTimeout(8000);
+      if (!legacy) await checkHome(page, origin);
+      await page.goto(origin + "/index.html#/host");
       await page.waitForFunction(() => window.KN.app.player && window.KN.app.state.player.status === "playing");
       const before = await page.evaluate(() => JSON.stringify(window.__playerCalls));
       for (const size of [{width:1280,height:720}, {width:1024,height:600}, {width:390,height:844}, {width:800,height:450}]) {
@@ -97,6 +176,7 @@ async function main() {
       await page.waitForFunction(() => !document.fullscreenElement);
       await page.waitForSelector("#stage-controls-home #stage-controls");
       assert.equal(await page.locator("#stage-controls-home #stage-controls").count(), 1, "controls return below the video");
+      if (!legacy) await checkPlayerModes(page);
       assert.equal(await page.evaluate(() => document.getElementById("yt-frame") === window.__videoFrame), true, "resizing keeps the player iframe");
       assert.equal(await page.evaluate(() => JSON.stringify(window.__playerCalls)), before, "resizing and fullscreen do not interrupt playback");
       assert.deepEqual(errors, []);

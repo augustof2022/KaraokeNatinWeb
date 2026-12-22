@@ -12,7 +12,7 @@
  */
 "use strict";
 
-/** Record every RTCPeerConnection the context's pages create. */
+/** Record native peer connections between browsers using the local test broker. */
 async function track(ctx) {
   await ctx.addInitScript(() => {
     if (window.__diagPcs) return;
@@ -20,8 +20,13 @@ async function track(ctx) {
     const Native = window.RTCPeerConnection;
     if (!Native) return;
     const Wrapped = function (cfg) {
-      const pc = new Native(cfg);
-      window.__diagPcs.push({ pc, at: Date.now(), servers: ((cfg && cfg.iceServers) || []).length });
+      // Both peers run on this machine. Public STUN/TURN lookups can stall
+      // gathering in CI, leaving even the host without a local candidate.
+      // Keep real ICE negotiation and data channels, using host candidates only.
+      const local = window.KN_BROKERS?.length === 1 && window.KN_BROKERS[0].host === "127.0.0.1";
+      const options = local ? { ...cfg, iceServers: [], iceCandidatePoolSize: 0 } : cfg;
+      const pc = new Native(options);
+      window.__diagPcs.push({ pc, at: Date.now(), servers: options?.iceServers?.length || 0 });
       return pc;
     };
     Wrapped.prototype = Native.prototype;

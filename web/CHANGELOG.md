@@ -12,6 +12,23 @@ Versions follow [Semantic Versioning](https://semver.org/): **patch** (2.6.10 â†
 for fixes, **minor** (2.6 â†’ 2.7) for new features, **major** for changes that break
 existing rooms or saved data.
 
+## [2.10.1] - 2026-12-22
+
+### Added
+- A **Minimize player** button keeps the song playing while you browse or edit the queue.
+  Use **Restore player** to return to the larger stage.
+- **Fullscreen** fills the browser tab on devices that cannot put the entire stage in
+  native fullscreen. The room code, join requests and controls stay available.
+- A **How to play** guide and a shortcut from an empty queue to song search.
+
+### Changed
+- The home screen has a dark concert theme, larger host and join buttons, and a
+  stage microphone that stays in view when you turn your phone sideways.
+  The light theme and saved theme preference are still available.
+- The room adapts to TVs, portrait tablets, phones and short landscape windows.
+  Tabs have visible names, and the guest remote keeps navigation within reach.
+- The app caches its new typeface and stage artwork for offline startup.
+
 ## [2.9.0] - 2026-12-21
 
 ### Added
