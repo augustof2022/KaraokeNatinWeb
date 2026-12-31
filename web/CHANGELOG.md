@@ -12,6 +12,21 @@ Versions follow [Semantic Versioning](https://semver.org/): **patch** (2.6.10 â†
 for fixes, **minor** (2.6 â†’ 2.7) for new features, **major** for changes that break
 existing rooms or saved data.
 
+## [2.10.2] - 2026-12-31
+
+### Fixed
+- **Less memory used on projectors and TV boxes in Chrome**, where the browser could
+  close the room for using too much. Chrome hides the device's name and Android
+  version, so TV performance mode did not turn itself on there. It now also turns on
+  for devices with about 2 GB of memory or less, and for a TV, projector or old
+  Android that Chrome identifies when asked. A choice already made in Setup is kept.
+- **TV performance mode checks search results one at a time**, whether or not a song
+  is playing, so at most two YouTube players are open at once instead of four.
+  Results still appear as they are found, but a full search takes longer.
+- **Large background pictures are scaled down on the host screen** to at most 1920 px
+  on the long side, as pictures sent from a phone already were. One that is already
+  set is scaled the next time the app opens. Animated GIFs are kept as they are.
+
 ## [2.10.1] - 2026-12-22
 
 ### Added
