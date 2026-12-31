@@ -61,6 +61,15 @@ function unframe(buf) {
   return [out, buf.slice(off)];
 }
 
+/* The public broker disconnects (1008) a sender whose payload has a field the
+ * PeerJS library does not send. Being laxer here hid a room nobody could join. */
+const FIELDS = {
+  OFFER: ["sdp", "type", "connectionId", "label", "reliable", "serialization", "browser", "metadata"],
+  ANSWER: ["sdp", "type", "connectionId", "browser"],
+  CANDIDATE: ["candidate", "type", "connectionId"]
+};
+const allowed = (msg) => !FIELDS[msg.type] || Object.keys(msg.payload || {}).every((k) => FIELDS[msg.type].includes(k));
+
 function start(port) {
   const peers = new Map(); // id -> { socket, token }
 
@@ -103,6 +112,7 @@ function start(port) {
         try { msg = JSON.parse(m.text); } catch (e) { continue; }
         if (msg.type === "HEARTBEAT") continue;
         if (!msg.dst) continue;
+        if (!allowed(msg)) { socket.end(Buffer.from([0x88, 0x02, 0x03, 0xf0])); return; }
         const target = peers.get(msg.dst);
         const envelope = JSON.stringify({ type: msg.type, src: id, dst: msg.dst, payload: msg.payload });
         if (target) target.socket.write(frame(envelope));
