@@ -3156,10 +3156,9 @@
           var base = (run.round - 1) * 1000;   // later rounds sort after earlier ones
           app.searchSweep = KN.embed.filter(fresh, {
             limit: SEARCH_CHECK_LIMIT,
-            // Every probe is a whole YouTube player held in memory beside the
-            // song's own, playing or not, so a small device gets one at a time.
             concurrency: function () {
-              return document.body.classList.contains("tv-performance") && app.role === "host" ? 1 : KN.embed.POOL_SIZE;
+              return document.body.classList.contains("tv-performance") && app.role === "host" &&
+                app.state && app.state.now && app.state.player.status !== "paused" ? 1 : KN.embed.POOL_SIZE;
             },
             onAccept: function (video, rank, verdict) {
               if (stopped()) return;
@@ -3926,7 +3925,7 @@
 
   /* Also the ?v= on every asset in index.html and in sw.js SHELL_FILES.
    * tools/version-check.js fails the build if the three drift apart. */
-  var APP_VERSION = "2.10.2";
+  var APP_VERSION = "2.10.3";
   var UPDATE_CHECK_MS = 30 * 60 * 1000;
 
   var swReg = null;
@@ -4144,50 +4143,21 @@
     });
   }
 
-  var TV_NAMES = /smart.?tv|android tv|googletv|hbbtv|tizen|web0s|webos|bravia|viera|roku|wanbo|t2 max|aft[bmst]/i;
-
   function isTvDevice() {
-    return TV_NAMES.test(navigator.userAgent) ||
+    return /smart.?tv|android tv|googletv|hbbtv|tizen|web0s|webos|bravia|viera|roku|wanbo|t2 max|aft[bmst]/i.test(navigator.userAgent) ||
       /android\s+[4-9](?:\.\d+)?\b/i.test(navigator.userAgent);
-  }
-
-  /* Chrome on Android calls every device "Android 10; K", so the test above
-   * misses a projector or an old TV box there. Chrome still reports roughly how
-   * much memory there is (in GB), and gives the real model and Android version
-   * when asked. Browsers without either simply answer no. */
-  var LOW_MEMORY_GB = 2;
-
-  function isLowMemoryDevice() {
-    return navigator.deviceMemory > 0 && navigator.deviceMemory <= LOW_MEMORY_GB;
-  }
-
-  function askIfOldOrTvDevice() {
-    var hints = navigator.userAgentData;
-    if (!hints || !hints.getHighEntropyValues) return Promise.resolve(false);
-    return hints.getHighEntropyValues(["model", "platformVersion"]).then(function (d) {
-      return TV_NAMES.test(d.model || "") ||
-        (d.platform === "Android" && /^[4-9](?:\.|$)/.test(d.platformVersion || ""));
-    }).catch(function () { return false; });
   }
 
   function setupTVPerformance() {
     var key = "kn:tv-performance";
     var saved = null;
     try { saved = localStorage.getItem(key); } catch (e) { /* storage unavailable */ }
+    var tv = isTvDevice();
     var checkbox = $("#cfg-tv-performance");
-    checkbox.checked = saved === null ? isTvDevice() || isLowMemoryDevice() : saved === "1";
+    checkbox.checked = saved === null ? tv : saved === "1";
     function apply() { document.body.classList.toggle("tv-performance", checkbox.checked); }
     apply();
-    var chosen = saved !== null;
-    if (!chosen && !checkbox.checked) {
-      askIfOldOrTvDevice().then(function (yes) {
-        if (!yes || chosen) return;   // a choice made meanwhile wins
-        checkbox.checked = true;
-        apply();
-      });
-    }
     checkbox.addEventListener("change", function () {
-      chosen = true;
       apply();
       try { localStorage.setItem(key, checkbox.checked ? "1" : "0"); } catch (e) { /* storage unavailable */ }
     });
@@ -4497,23 +4467,13 @@
     publishBackdrop();
   }
 
-  /** A picture no larger than the screen can use; anything else unchanged. */
-  function shrinkBackdrop(file) {
-    return KN.backdrop.shrink(file).then(function (blob) {
-      return blob === file ? file : asFile(blob, file.name, blob.type);
-    });
-  }
-
   /** Keep a file and show it. Rejects with "stale" when a newer choice or a
    * removal overtook it, or with backdrop.js's reasons. */
   function saveBackdropFile(file) {
     var edit = ++backdropEdits;
     backdrop.busy = "Saving…";
     renderBackdropSetup();
-    return shrinkBackdrop(file).then(function (small) {
-      if (edit !== backdropEdits) throw new Error("stale");   // before it can overwrite the newer file
-      return KN.backdrop.saveFile(small);
-    }).then(function (rec) {
+    return KN.backdrop.saveFile(file).then(function (rec) {
       if (edit !== backdropEdits) throw new Error("stale");   // replaced or removed meanwhile
       backdrop.busy = "";
       setBackdropFile(rec);
@@ -4725,19 +4685,7 @@
     paintBackdrop();
     var edit = backdropEdits;
     KN.backdrop.loadFile().then(function (rec) {
-      if (edit !== backdropEdits || !rec || !rec.kind) return;
-      // A photo kept by an earlier version may still be full size.
-      return KN.backdrop.shrink(rec.blob).then(function (blob) {
-        if (edit !== backdropEdits) return;
-        if (blob === rec.blob) { setBackdropFile(rec); return; }
-        return saveBackdropFile(asFile(blob, rec.name, blob.type)).catch(function (err) {
-          if (err && err.message === "stale") throw err;
-          // Could not be kept smaller: still show the small one this time.
-          setBackdropFile({ blob: blob, kind: rec.kind, name: rec.name });
-        });
-      });
-    }).catch(function (err) {
-      if (err && err.message !== "stale") console.warn("[kn] background not restored", err);
+      if (edit === backdropEdits && rec && rec.kind) setBackdropFile(rec);
     });
   }
 

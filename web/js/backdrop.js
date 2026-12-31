@@ -222,21 +222,9 @@
     return new Promise(function (resolve) {
       if (!canvas.toBlob) return resolve(file);
       canvas.toBlob(function (out) {
-        canvas.width = canvas.height = 0;   // hand its pixels back now, not at the next collection
         resolve(out && (tooWide || out.size < file.size) ? out : file);
       }, "image/jpeg", 0.86);
     });
-  }
-
-  /** A picture for this screen, scaled down if it is larger than a TV can use:
-   * a decoded photo costs 4 bytes a pixel for as long as it is set, whatever
-   * its file size. Never rejects; what cannot be read or scaled comes back as
-   * it was, and so do videos. */
-  function shrink(file) {
-    if (kindOf(file && file.type) !== "image") return Promise.resolve(file);
-    return probe(file, "image", 15000)
-      .then(function (info) { return scaleImage(file, info); })
-      .catch(function () { return file; });
   }
 
   /** Get a phone's file ready to send: pictures are scaled down and sent as
@@ -414,7 +402,6 @@
     WINDOW: WINDOW,
     probe: probe,
     prepare: prepare,
-    shrink: shrink,
     createSender: createSender,
     createReceiver: createReceiver,
     checkOffer: checkOffer,
