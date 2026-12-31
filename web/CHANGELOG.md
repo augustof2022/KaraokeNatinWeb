@@ -12,6 +12,15 @@ Versions follow [Semantic Versioning](https://semver.org/): **patch** (2.6.10 â†
 for fixes, **minor** (2.6 â†’ 2.7) for new features, **major** for changes that break
 existing rooms or saved data.
 
+## [2.10.3] - 2026-12-31
+
+### Changed
+- **The 2.10.2 memory changes are undone**; the app works as it did in 2.10.1. TV
+  performance mode no longer turns itself on in Chrome on small devices (it can still
+  be turned on in Setup), searches check up to three results at once unless that mode
+  is on and a song is playing, and background pictures chosen on the host screen are
+  kept at their original size.
+
 ## [2.10.2] - 2026-12-31
 
 ### Fixed

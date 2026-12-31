@@ -163,10 +163,9 @@ YouTube’s own player controls are available on the video. If playback buffers,
 open its settings menu and try **Quality → 480p or 360p**, when that menu is
 available. The app does not force a resolution; YouTube controls quality selection.
 Use the room’s fullscreen button to retain the join QR code and score overlays.
-For TVs, projectors, older Android devices and devices with about 2 GB of memory or
-less, **TV performance mode** turns on automatically when they can be recognized;
-otherwise enable it under **Setup**. It reduces room animations and checks search
-results one at a time, so at most two YouTube players are open at once. Search may be
+For older Android devices, **TV performance mode** turns on automatically when
+they can be recognized; otherwise enable it under **Setup**. It reduces room
+animations and limits background search checks during playback. Search may be
 slower, but YouTube playback and its controls remain independent. Idle search
 players are released after a short delay. You can turn this mode off at any time.
 
