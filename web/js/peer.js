@@ -128,6 +128,19 @@
     return String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
   }
 
+  /* Which attempt a signalling message belongs to travels inside the connection
+   * id: "kn_<guest>_knc-<attempt>". It used to be a payload field of its own,
+   * but the public PeerJS broker now disconnects whoever sends a field its own
+   * library does not. A host always answers with the id exactly as it came, so
+   * either page may be the older one. */
+  function wireId(connectionId, attemptId) { return connectionId + "_" + attemptId; }
+
+  function readWireId(p) {
+    var m = /^(kn_[a-z0-9]+)_(knc-[a-z0-9]+)$/.exec(p.connectionId || "");
+    return m ? { connectionId: m[1], attemptId: m[2] }
+      : { connectionId: p.connectionId, attemptId: p.negotiationId };
+  }
+
   function peerIdFor(code) {
     return "kn-" + normalizeCode(code).toLowerCase();
   }
@@ -690,7 +703,8 @@
 
     function onSignal(broker, msg) {
       var p = msg.payload || {};
-      var cid = p.connectionId;
+      var wire = readWireId(p);
+      var cid = wire.connectionId;
       if (!cid) return;
 
       if (banned[cid]) return;   // kicked: their offers stop being interesting
@@ -699,7 +713,7 @@
         if (!p.sdp || typeof p.sdp.sdp !== "string") return;
         var existing = links[cid];
         if (existing && existing.remote === msg.src && existing.offerSdp === p.sdp.sdp &&
-            existing.negotiationId === p.negotiationId) {
+            existing.negotiationId === wire.attemptId) {
           // Brokers can redeliver an OFFER, and guests resend it after a
           // signalling reconnect. Reuse the answer; never destroy a good link.
           if (existing.answer) broker.send("ANSWER", msg.src, existing.answer);
@@ -722,11 +736,11 @@
           remote: msg.src,
           onCandidate: function (c) {
             if (!link || !link.answer) { localCandidates.push(c); return; }
-            broker.send("CANDIDATE", msg.src, { candidate: c, connectionId: cid, negotiationId: p.negotiationId, type: "data" });
+            broker.send("CANDIDATE", msg.src, { candidate: c, connectionId: p.connectionId, type: "data" });
           }
         });
         link.offerSdp = p.sdp.sdp;
-        link.negotiationId = p.negotiationId;
+        link.negotiationId = wire.attemptId;
         links[cid] = link;
         self.emit("guest-connecting", link);
         var connectTimer = setTimeout(function () {
@@ -753,13 +767,12 @@
             if (stopped || links[cid] !== link) return;
             link.answer = {
               sdp: { type: answer.type, sdp: answer.sdp },
-              connectionId: cid,
-              negotiationId: p.negotiationId,
+              connectionId: p.connectionId,
               type: "data"
             };
             broker.send("ANSWER", msg.src, link.answer);
             localCandidates.splice(0).forEach(function (c) {
-              broker.send("CANDIDATE", msg.src, { candidate:c, connectionId:cid, negotiationId:p.negotiationId, type:"data" });
+              broker.send("CANDIDATE", msg.src, { candidate:c, connectionId:p.connectionId, type:"data" });
             });
           })
           .catch(function (e) {
@@ -769,7 +782,7 @@
           });
       } else if (msg.type === "CANDIDATE") {
         var current = links[cid];
-        if (current && current.remote === msg.src && current.negotiationId === p.negotiationId && p.candidate) current.addCandidate(p.candidate);
+        if (current && current.remote === msg.src && current.negotiationId === wire.attemptId && p.candidate) current.addCandidate(p.candidate);
       }
     }
 
@@ -953,8 +966,9 @@
       a.broker.on("message", function (msg) {
         if (a.gen !== gen) return;
         var p = msg.payload || {};
-        if (p.connectionId && p.connectionId !== connectionId) return;
-        if (p.negotiationId && p.negotiationId !== a.myId) return;
+        var wire = readWireId(p);
+        if (wire.connectionId && wire.connectionId !== connectionId) return;
+        if (wire.attemptId && wire.attemptId !== a.myId) return;
 
         if (msg.type === "ANSWER" && a.link) {
           // A duplicate answer to a re-offer would land on a settled peer
@@ -988,7 +1002,7 @@
         remote: target,
         onCandidate: function (c) {
           if (!a.offerSent) { a.candidates.push(c); return; }
-          a.broker.send("CANDIDATE", target, { candidate: c, connectionId: connectionId, negotiationId: a.myId, type: "data" });
+          a.broker.send("CANDIDATE", target, { candidate: c, connectionId: wireId(connectionId, a.myId), type: "data" });
         }
       });
       a.link = l;
@@ -1040,8 +1054,7 @@
       if (!a.offer || !a.broker) return;
       a.broker.send("OFFER", target, {
         sdp: a.offer,
-        connectionId: connectionId,
-        negotiationId: a.myId,
+        connectionId: wireId(connectionId, a.myId),
         type: "data",
         label: "kn",
         reliable: true,
@@ -1050,7 +1063,7 @@
       });
       a.offerSent = true;
       a.candidates.splice(0).forEach(function (c) {
-        a.broker.send("CANDIDATE", target, {candidate:c, connectionId:connectionId, negotiationId:a.myId, type:"data"});
+        a.broker.send("CANDIDATE", target, {candidate:c, connectionId:wireId(connectionId, a.myId), type:"data"});
       });
       armTimeout(a);
     }

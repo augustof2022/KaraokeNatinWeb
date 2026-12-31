@@ -12,6 +12,13 @@ Versions follow [Semantic Versioning](https://semver.org/): **patch** (2.6.10 â†
 for fixes, **minor** (2.6 â†’ 2.7) for new features, **major** for changes that break
 existing rooms or saved data.
 
+## [2.10.4] - 2026-12-31
+
+### Fixed
+- **Phones can join rooms again.** The public service that introduces a phone to the
+  host started disconnecting any phone whose join request had a detail it does not
+  know, so joining retried forever. The request now has only what the service accepts.
+
 ## [2.10.3] - 2026-12-31
 
 ### Changed

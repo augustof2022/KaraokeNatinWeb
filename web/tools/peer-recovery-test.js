@@ -80,8 +80,8 @@ function harness(options = {}) {
     }
   };
 }
-const offer = (sdp = "first", negotiationId = "attempt-1") => ({
-  type: "OFFER", src: "guest-peer", payload: { connectionId: "kn_abcdefghijkl", negotiationId, sdp: { type: "offer", sdp } }
+const offer = (sdp = "first", attempt = "knc-attempt1") => ({
+  type: "OFFER", src: "guest-peer", payload: { connectionId: "kn_abcdefghijkl_" + attempt, sdp: { type: "offer", sdp } }
 });
 async function guestAttempt(h, options) {
   const guest = h.net.join("ABC234", {}, options);
@@ -228,13 +228,15 @@ test("superseded negotiations cannot send stale answers or ICE into the new link
   const h = harness();
   const host = h.net.host("ABC234");
   const s = h.sockets[0]; s.open();
-  s.receive(offer()); s.receive(offer("second", "attempt-2"));
+  s.receive(offer()); s.receive(offer("second", "knc-attempt2"));
   await flush();
   const answers = s.sent.filter((m) => m.type === "ANSWER");
   assert.equal(answers.length, 1);
-  assert.equal(answers[0].payload.negotiationId, "attempt-2");
-  s.receive({ type: "CANDIDATE", src: "guest-peer", payload: { connectionId: "kn_abcdefghijkl", negotiationId: "attempt-1", candidate: { candidate: "old" } } });
-  s.receive({ type: "CANDIDATE", src: "guest-peer", payload: { connectionId: "kn_abcdefghijkl", negotiationId: "attempt-2", candidate: { candidate: "new" } } });
+  assert.equal(answers[0].payload.connectionId, "kn_abcdefghijkl_knc-attempt2");
+  // The public broker disconnects whoever sends a field PeerJS does not have.
+  assert.deepEqual(Object.keys(answers[0].payload).sort(), ["connectionId", "sdp", "type"]);
+  s.receive({ type: "CANDIDATE", src: "guest-peer", payload: { connectionId: "kn_abcdefghijkl_knc-attempt1", candidate: { candidate: "old" } } });
+  s.receive({ type: "CANDIDATE", src: "guest-peer", payload: { connectionId: "kn_abcdefghijkl_knc-attempt2", candidate: { candidate: "new" } } });
   assert.equal(h.pcs[1].candidates.length, 1);
   assert.equal(h.pcs[1].candidates[0].candidate, "new");
   host.stop();
