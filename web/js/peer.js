@@ -96,6 +96,8 @@
   var PROBE_MS = 10000;           // a returning phone may need time to resume
   var ICE_GRACE_MS = 20000;       // "disconnected" often heals; give it a moment
   var BROKER_TIMEOUT_MS = 12000; // signalling service must answer promptly
+  var BACKUP_TIMEOUT_MS = 5000;  // a backup, when another service has just answered
+  var BROKER_DOWN_MS = 300000;   // leave a service that did not answer alone this long
   var OFFER_TIMEOUT_MS = 20000;  // time to find the host and receive its answer
   var ANSWER_OPEN_MS = 30000;    // mobile/TURN connections need time after SDP
   var SOCKET_STALE_MS = 25000;    // signalling socket idle this long => recycle
@@ -873,6 +875,8 @@
     var attempt = 0;
     var brokerIndex = 0;
     var lastGood = 0;
+    var down = {};           // broker host -> when it may be tried again
+    var reachable = null;    // host of the last broker that answered
     var stopped = false;
     var unwake = null;
     var claimed = false;
@@ -946,10 +950,12 @@
       setPhase("broker");
 
       a.broker = Broker(cfg, function () { return a.myId; }, rid(12));
-      armTimeout(a, BROKER_TIMEOUT_MS, "broker-unavailable");
+      armTimeout(a, reachable && reachable !== cfg.host ? BACKUP_TIMEOUT_MS : BROKER_TIMEOUT_MS, "broker-unavailable");
 
       a.broker.on("open", function () {
         if (a.gen !== gen) return;
+        reachable = cfg.host;
+        delete down[cfg.host];
         setPhase("host");
         // The socket can open more than once — it reconnects underneath us.
         // A second OPEN must not build a second link; re-asking with the offer
@@ -1085,10 +1091,23 @@
       }, 900 * a.reoffers + Math.random() * 300);
     }
 
+    /* Move on to the next broker, passing over one that recently did not
+     * answer: with a dead backup, every second attempt was spent waiting for
+     * it. If that rules out all of them, they all get another chance. */
+    function nextBroker(why) {
+      var now = Date.now();
+      if (why === "broker-unavailable") down[BROKERS[brokerIndex % BROKERS.length].host] = now + BROKER_DOWN_MS;
+      for (var i = 1; i <= BROKERS.length; i++) {
+        if (!(down[BROKERS[(brokerIndex + i) % BROKERS.length].host] > now)) { brokerIndex += i; return; }
+      }
+      down = {};
+      brokerIndex++;
+    }
+
     function fail(why, immediateMs) {
       if (stopped) return;
       teardown();
-      brokerIndex++;
+      nextBroker(why);
       attempt++;
 
       var wait;

@@ -12,6 +12,14 @@ Versions follow [Semantic Versioning](https://semver.org/): **patch** (2.6.10 â†
 for fixes, **minor** (2.6 â†’ 2.7) for new features, **major** for changes that break
 existing rooms or saved data.
 
+## [2.10.5] - 2026-12-31
+
+### Fixed
+- **Joining recovers faster when the first try fails.** The app looks for the room
+  through a main service and a backup. When the backup does not answer, a phone no
+  longer waits 12 seconds for it on every second try: it gives up after 5 and leaves
+  the backup alone for 5 minutes.
+
 ## [2.10.4] - 2026-12-31
 
 ### Fixed

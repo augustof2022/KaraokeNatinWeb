@@ -19,7 +19,7 @@ function harness(options = {}) {
     return id;
   }
   class Socket {
-    constructor() { this.readyState = 0; this.sent = []; sockets.push(this); }
+    constructor(url) { this.url = url; this.readyState = 0; this.sent = []; sockets.push(this); }
     open() { this.readyState = 1; if (this.onopen) this.onopen(); this.receive({ type: "OPEN" }); }
     receive(msg) { if (this.onmessage) this.onmessage({ data: JSON.stringify(msg) }); }
     send(msg) { this.sent.push(JSON.parse(msg)); }
@@ -53,7 +53,7 @@ function harness(options = {}) {
     KN_TURN_ENDPOINT: options.relay ? "https://relay.example/ice" : "",
     fetch: async () => ({ok:!options.relayFails,json:async()=>({iceServers:[{urls:["turns:turn.example:443?transport=tcp"],username:"short-lived",credential:"temporary"}]})}),
     Date: { now: () => now }, document,
-    KN_BROKERS: [{ host: "local-broker", port: 1234, path: "/", key: "peerjs" }],
+    KN_BROKERS: (options.brokers || ["local-broker"]).map((host) => ({ host, port: 1234, path: "/", key: "peerjs" })),
     WebSocket: Socket, RTCPeerConnection: PC,
     RTCSessionDescription: function (s) { return s; }, RTCIceCandidate: function (c) { return c; },
     setTimeout: (fn, ms) => schedule(fn, ms, 0), clearTimeout: (id) => timers.delete(id),
@@ -115,6 +115,28 @@ test("a slow mobile connection survives Retry and wake events after the answer",
   assert.equal(h.pcs[0].closed, undefined);
   h.pcs[0].dc.open();
   assert.equal(guest.state, "connected");
+  guest.stop();
+});
+
+test("a backup service that never answers is given up on quickly, then left alone", async () => {
+  const h = harness({ brokers: ["main", "dead"] });
+  const guest = await guestAttempt(h);
+  // The host is not there yet: the main service answers, the offer does not.
+  const tried = [];
+  let seen = 1;
+  for (let ms = 0; ms < 120000; ms += 500) {
+    await h.advance(500);
+    for (; seen < h.sockets.length; seen++) {
+      const s = h.sockets[seen];
+      const name = /main/.test(s.url) ? "main" : "dead";
+      if (tried.at(-1)?.name !== name || name === "main") tried.push({ name, at: ms });
+      if (name === "main") { s.open(); await flush(); }
+    }
+  }
+  assert.equal(tried.filter((t) => t.name === "dead").length, 1, "the dead backup is tried once");
+  const dead = tried.findIndex((t) => t.name === "dead");
+  assert.ok(tried[dead + 1].at - tried[dead].at < 12000, "and does not cost its full timeout");
+  assert.ok(tried.length > 3, "the main service keeps being retried");
   guest.stop();
 });
 
