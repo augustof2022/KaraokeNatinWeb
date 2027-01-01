@@ -70,6 +70,47 @@ async function main() {
     });
     await guest.waitForFunction(()=>KN.app.state.queue.length===1);
     assert.equal(await host.evaluate(()=>KN.app.state.queue.length),1);
+    // Run real room commands from the search UI, independent of public mirrors.
+    await guest.evaluate(()=>{
+      KN.search.search=()=>Promise.resolve({results:["aaaaaaaaaaa","bbbbbbbbbbb","ccccccccccc"].map(id=>({
+        id,title:"Test "+id+" (Karaoke)",author:"Band",duration:100
+      }))});
+      KN.embed.filter=(videos,opts)=>{
+        setTimeout(()=>{videos.forEach((v,i)=>opts.onAccept(v,i,KN.embed.YES));opts.onDone({dropped:0,unsure:0});},0);
+        return {cancel(){}};
+      };
+    });
+    await guest.click('.tab[data-tab="search"]');
+    await guest.fill("#q","Band");
+    await guest.click("#search-form button");
+    const action = guest.locator('#results [data-video="ccccccccccc"]');
+    await guest.waitForSelector('#results [data-video="aaaaaaaaaaa"][data-state="playing"]');
+    await guest.waitForSelector('#results [data-video="bbbbbbbbbbb"][data-state="added"]');
+    assert.equal(await action.evaluate(b=>{b.click(); return b.dataset.state;}),"pending");
+    await guest.waitForSelector('#results [data-video="ccccccccccc"][data-state="added"]');
+    assert.match(await action.textContent(),/Added #2/);
+    await guest.waitForTimeout(600);
+    await action.click();
+    await guest.waitForFunction(()=>KN.app.state.queue.length===1);
+    await guest.click("#undo-removal button");
+    await guest.waitForFunction(()=>KN.app.state.queue.length===2);
+    assert.equal(await host.evaluate(()=>KN.app.state.queue[1].addedById),id);
+    await action.click();
+    await guest.waitForFunction(()=>KN.app.state.queue.length===1);
+    // A host's request updates the guest's existing result, without granting
+    // the guest a remove action.
+    await host.evaluate(()=>KN.stats.recordSong({videoId:"ccccccccccc",title:"Host song",author:"Band",seconds:100}));
+    await host.click('.tab[data-tab="search"]');
+    await host.click('#results [data-video="ccccccccccc"]');
+    await guest.waitForSelector('#results [data-video="ccccccccccc"][data-state="queued"]');
+    assert.equal(await action.getAttribute("aria-disabled"),"true");
+    assert.equal(await action.textContent(),"Queued #2");
+    await host.click('.tab[data-tab="queue"]');
+    await host.locator('#queue .row').last().locator('[title="Play next"]').click();
+    await guest.waitForFunction(()=>document.querySelector('#results [data-video="ccccccccccc"]').textContent==="Queued #1");
+    await host.locator('#queue .row').first().locator('[title="Remove"]').click();
+    await guest.waitForSelector('#results [data-video="ccccccccccc"][data-state="add"]');
+    console.log("Search confirms ownership, live positions, removal and Undo across the room");
     await guest.evaluate(()=>{window.dispatchEvent(new Event("online"));});
     await guest.waitForFunction(()=>KN.app.guestSynced);
     await guest.evaluate(()=>{window.roomSocket.close();});

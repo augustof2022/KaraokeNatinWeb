@@ -395,6 +395,7 @@
   }
 
   KN.embed = {
+    cached: function (id) { return cache[id] === 1 ? YES : cache[id] === 0 ? NO : UNKNOWN; },
     check: check,
     filter: filter,
     YES: YES,

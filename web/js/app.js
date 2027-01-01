@@ -513,6 +513,13 @@
     // Whoever the sender claims to be, a song is credited to the link it came
     // in on. Nothing else would survive one guest typing another's client id.
     if (data.type === CMD.ADD) data.byId = link.id;
+    if (data.type === CMD.REMOVE && !app.cohosts[link.id]) {
+      var item = s.queue[R.indexOfSid(s.queue,data.sid)];
+      if (!item || item.addedById !== link.id) {
+        link.send({type:MSG.NOTICE,text:"You can only remove your own requests.",kind:"warn"});
+        return;
+      }
+    }
 
     // A request built on a mirror that has since moved on can ask for
     // something that no longer makes sense — skip a song that already ended,
@@ -574,6 +581,31 @@
   function handle(cmd, who, fromId) {
     var s = app.state;
     switch (cmd.type) {
+      case CMD.REMOVE: {
+        var at = R.indexOfSid(s.queue,cmd.sid);
+        if (at < 0) return;
+        var removed = {song:s.queue[at], at:at, by:fromId, until:Date.now()+8000};
+        R.apply(s,cmd,who);
+        recentlyRemoved.set(cmd.sid,removed);
+        setTimeout(function () {
+          if (recentlyRemoved.get(cmd.sid) === removed) recentlyRemoved.delete(cmd.sid);
+        },8100);
+        if (!fromId) offerUndo(cmd.sid);
+        else app.net.guests().forEach(function (link) {
+          if (link.id === fromId) link.send({type:MSG.REMOVED,sid:cmd.sid});
+        });
+        break;
+      }
+      case CMD.UNDO_REMOVE: {
+        var undo = recentlyRemoved.get(cmd.sid);
+        if (!undo || undo.by !== fromId || undo.until < Date.now() || s.queue.length >= R.QUEUE_LIMIT ||
+            (undo.song.id && queued(undo.song.id))) return;
+        recentlyRemoved.delete(cmd.sid);
+        s.queue.splice(undo.at,0,undo.song);
+        R.rebalance(s);
+        if (!s.now && s.player.status === "idle") { nextSong(); return; }
+        break;
+      }
       case CMD.PLAY:
         if (!s.now && s.queue.length) { nextSong(); return; }
         if (app.player) app.player.play();
@@ -709,9 +741,16 @@
         break;
       }
       default: {
+        if (cmd.type === CMD.CLEAR) {
+          recentlyRemoved.clear();
+          if ($("#undo-removal")) $("#undo-removal").remove();
+        }
         var result = R.apply(s, cmd, who);
-        // The sender already gave themselves feedback locally; tell everyone else.
-        if (result.notice) notice(result.notice, null, fromId);
+        if (!result.changed && cmd.type === CMD.ADD && fromId && result.notice) {
+          app.net.guests().forEach(function (link) {
+            if (link.id === fromId) link.send({type:MSG.NOTICE,text:result.notice,kind:"warn",rejectedAdd:cmd.video.id});
+          });
+        } else if (result.notice) notice(result.notice, null, fromId);
         if (!result.changed) { broadcastState({ quiet: true, progress: true }); return; }
         // First song added to an idle room starts playing by itself.
         if (!s.now && s.queue.length && s.player.status === "idle") { nextSong(); return; }
@@ -792,6 +831,7 @@
     var me = app.role === "host" ? "host" : app.clientId;
     if (!me || entry.by !== me) return;
     KN.stats.recordSong({
+      videoId:entry.videoId, author:entry.author,
       title: entry.title,
       score: entry.score,
       seconds: (song && song.duration) || entry.seconds || 0
@@ -1498,6 +1538,7 @@
   function onHostMessage(data) {
     if (!data || !data.type) return;
     switch (data.type) {
+      case MSG.REMOVED: offerUndo(data.sid); break;
       case MSG.WELCOME:
         app.clientId = data.clientId;
         break;
@@ -1531,6 +1572,11 @@
         break;
       }
       case MSG.NOTICE:
+        if (data.rejectedAdd && pendingAdds[data.rejectedAdd]) {
+          clearTimeout(pendingAdds[data.rejectedAdd]);
+          delete pendingAdds[data.rejectedAdd];
+          $$("#results .add-btn").forEach(updateSearchButton);
+        }
         toast(data.text, data.kind);
         break;
       case MSG.WAIT:
@@ -1610,7 +1656,13 @@
     if (windowStage) setWindowStage(false);
     setMiniPlayer(false);
     playerGeneration++;
-    cancelPendingSearch();
+    resetSearch();
+    recentlyRemoved.clear();
+    if ($("#undo-removal")) $("#undo-removal").remove();
+    Object.keys(pendingAdds).forEach(function (id) { clearTimeout(pendingAdds[id]); });
+    pendingAdds = Object.create(null);
+    queueIndex = Object.create(null);
+    lastQueue = "";
     closeLeaveConfirmation(false);
     if (app.role === "host") {
       forget(STORE.host);
@@ -1681,6 +1733,9 @@
     $("#view-library").hidden = false;
     document.body.classList.remove("in-room", "is-host");
     mountInto("search-root", "search-slot-library");
+    resetSearch();
+    $("#q").value = "";
+    suggest();
     syncSearchKeyboard();
     mountLibrary("library-slot-standalone");
   }
@@ -2118,6 +2173,8 @@
     // Put search back in the room after visiting the standalone library.
     // The idle stage needs the right keyboard before the first tap.
     mountInto("search-root", "search-slot-room");
+    resetSearch();
+    $("#q").value = "";
     switchTab("queue");
     render();
     global.scrollTo(0, 0);
@@ -2264,10 +2321,7 @@
   }
   function cancelPendingSearch() {
     if (!app.searchBusy && !app.searchSweep) return;
-    if (app.searchSweep) app.searchSweep.cancel();
-    app.searchSweep = null;
-    app.searchRun = null;
-    app.searchBusy = false;
+    resetSearch();
     var status = $("#search-status");
     if (status) status.textContent = "Search stopped. Please try again.";
   }
@@ -2874,7 +2928,7 @@
     songs.forEach(function (song, i) {
       var old = list.children[i];
       var key = JSON.stringify([song.sid, song.kind, song.title, song.author,
-        song.addedBy, song.duration, song.thumb]);
+        song.addedBy, song.duration, song.thumb, canRemove(song)]);
       if (old && old.knQueueKey === key) return;
       var node = makeItem(song, i);
       node.knQueueKey = key;
@@ -2917,6 +2971,7 @@
   }
 
   function renderQueue() {
+    syncSearchButtons();
     renderFsQueue();
     keepFocus($("#queue"), renderQueueList);
   }
@@ -2960,7 +3015,7 @@
           btn("chevron-up", "Move up", function () { dispatch({ type: CMD.MOVE, sid: song.sid, dir: "up" }); }, "opt"),
           btn("chevron-down", "Move down", function () { dispatch({ type: CMD.MOVE, sid: song.sid, dir: "down" }); }, "opt"),
           btn("play", "Play now", function () { dispatch({ type: CMD.PLAY_NOW, sid: song.sid }); }),
-          btn("close", "Remove", function () { dispatch({ type: CMD.REMOVE, sid: song.sid }); })
+          canRemove(song) ? btn("close", "Remove", function () { dispatch({ type: CMD.REMOVE, sid: song.sid }); }) : null
         ]);
       row.setAttribute("data-sid", song.sid);
       armDrag(row, handle, song.sid);
@@ -3070,44 +3125,108 @@
     });
   }
 
-  /* ---------------- search ----------------
-   * A mirror returns far more than anyone scrolls through, and every extra
-   * result costs a probe. Vetting the top of the list keeps the sweep short
-   * without ever showing a page the user could reach and find empty.
-   */
-  var SEARCH_CHECK_LIMIT = 24;
-  /* Under this many rows a result list is a dead end rather than a choice, so
-   * the same song gets asked for again in different words. Three rounds and
-   * then it stops: a fourth costs another several seconds of probing for the
-   * long tail of a query that has already given what it has. */
-  var SEARCH_TARGET = 10;
-  var SEARCH_ROUNDS = 3;
+  /* ---------------- search ---------------- */
+  var recentQueries = [];
+  var previousMatches = [];
+  var searchPosition = null, searchFocus = null;
+
+  function resetSearch() {
+    if (app.searchRun && app.searchRun.controller) app.searchRun.controller.abort();
+    if (app.searchSweep) app.searchSweep.cancel();
+    app.searchRun = app.searchSweep = null;
+    app.searchBusy = false;
+    searchPosition = searchFocus = null;
+    $("#results").textContent = "";
+    $("#results").scrollTop = 0;
+    $("#search-status").textContent = "";
+    queuePanelScroll();
+  }
+
+  function suggest(noMatches) {
+    var list = $("#results");
+    list.textContent = "";
+    var state = app.state;
+    var queue = state ? [state.now].concat(state.queue).filter(function (s) { return s && s.id; }) : [];
+    var history = KN.stats ? KN.stats.songs().slice(0,30) : [];
+    var picks = KN.discovery.rank(queue,history,LIB.songs().slice(0,60),previousMatches);
+    function heading(title) {
+      var item = el("li",{class:"discover-heading"},[el("h3",{text:title})]);
+      list.appendChild(item);
+      return item;
+    }
+    function chips(title, queries) {
+      if (!queries.length) return;
+      var head = heading(title);
+      var group = el("li",{class:"discover-chips"});
+      queries.forEach(function (query) {
+        group.appendChild(el("button",{type:"button",class:"discover-chip",text:query,onclick:function () {
+          $("#q").value = query;
+          $("#q").focus({preventScroll:true});
+          runSearch();
+        }}));
+      });
+      list.appendChild(group);
+      return head;
+    }
+    var ideas = picks.topics.concat(["OPM classics","90s ballads","Rock","Duets","Acoustic","Pop"]);
+    chips(noMatches ? "Try another search" : queue.length && picks.topics.length ? "Inspired by the queue" : "Explore karaoke",
+      Array.from(new Set(ideas)).slice(0,6));
+    if (picks.channels.length) chips("Karaoke channels",picks.channels);
+    if (picks.songs.length) {
+      heading("You might like");
+      picks.songs.forEach(function (video) {
+        // A local score also contains private session details. Pass only
+        // public video fields to the library and room actions.
+        video = {
+          id:video.id, title:video.title, author:video.author || "",
+          duration:video.duration || Math.round(video.ms/1000) || 0,
+          thumb:video.thumb || KN.search.thumbFor(video.id)
+        };
+        list.appendChild(resultRow(video,KN.embed.cached(video.id) !== KN.embed.YES));
+      });
+    }
+    if (history.length) chips("Recently sung", Array.from(new Set(history.map(function (s) { return s.title; }).filter(Boolean))).slice(0,4));
+    if (recentQueries.length) {
+      var head = chips("Recent searches",recentQueries.slice(0,5));
+      head.appendChild(el("button",{class:"discover-clear",type:"button",text:"Clear",onclick:function () {
+        recentQueries = [];
+        previousMatches = [];
+        var pager = $(".result-pager",list);
+        suggest(noMatches);
+        if (pager) list.insertBefore(pager,list.firstChild);
+        $("#q").focus();
+      }}));
+    }
+    queuePanelScroll();
+  }
+
+  function searchEdited() {
+    if (app.searchBusy || !$("#q").value.trim()) resetSearch();
+    if (!$("#q").value.trim()) suggest();
+  }
 
   function runSearch() {
     var input = $("#q");
     var q = input.value.trim();
-    if (!q || app.searchBusy) return;
-
+    resetSearch();
+    if (!q) { suggest(); return; }
     var results = $("#results");
     var status = $("#search-status");
     var light = lowMemorySearch();
-
-    // A new search abandons the previous sweep rather than making it queue
-    // behind results nobody is looking at any more.
-    if (app.searchSweep) { app.searchSweep.cancel(); app.searchSweep = null; }
+    var controller = typeof AbortController === "function" ? new AbortController() : null;
 
     /* A pasted link never needs a search mirror — and never goes through the
      * karaoke filter either. Someone who pastes a URL has already decided
      * what they want, and second-guessing that is the app arguing with an
      * explicit instruction. */
     if (KN.search.parseVideoId(q)) {
-      var pasteRun = {};
+      var pasteRun = {controller:controller};
       app.searchRun = pasteRun;
       status.textContent = "Reading link…";
       results.innerHTML = "";
       app.searchBusy = true;
       KN.search
-        .resolve(q)
+        .resolve(q, controller && controller.signal)
         .then(function (video) {
           if (app.searchRun !== pasteRun) return null;
           // The same gate the search results go through: a link that cannot be
@@ -3124,12 +3243,12 @@
         .then(function (video) {
           if (app.searchRun !== pasteRun || !video) return;
           if (app.role) {
-            if (dispatch({ type: CMD.ADD, video: video })) {
+            if (!queued(video.id) && dispatch({ type: CMD.ADD, video: video, unique:true })) {
               input.value = "";
               status.textContent = "";
               confirmAdded(video.title);
               switchTab("queue");
-            }
+            } else if (queued(video.id)) status.textContent = "Already playing or in the queue.";
           } else {
             input.value = "";
             status.textContent = "";
@@ -3147,126 +3266,174 @@
       return;
     }
 
-    app.searchBusy = true;
-    status.textContent = "Searching…";
-    results.innerHTML = "";
-
-    /* One search is now potentially several. Everything a round needs to know
-     * about the rounds before it lives here: what has already been shown, what
-     * has already been asked about, and where the next round's rows sort. */
+    recentQueries = [q].concat(recentQueries.filter(function (x) { return x !== q; })).slice(0,20);
+    var tv = light || isTvDevice() || (app.role === "host" && document.body.classList.contains("tv-performance"));
+    var size = tv ? 12 : global.innerWidth < 1100 ? 15 : 20;
     var run = {
-      token: {},
-      seen: {},
-      shown: 0,
-      dropped: 0,     // refused by the embed probe
-      unsure: 0,      // shown, but the probe never actually answered
-      notKaraoke: 0,  // almost certainly not something anyone can sing to
-      round: 0,
-      source: null,
-      /* The room's search mode, set by the host under Setup. Outside a room
-       * (or before the first snapshot) it is karaoke, the app's default. */
-      karaokeOnly: !(app.state && app.state.config && app.state.config.karaokeOnly === false)
+      controller: controller, seen: Object.create(null), buffer: [], pages: [],
+      shown: 0, dropped: 0, unsure: 0, notKaraoke: 0, round: 0, requests: 0,
+      karaokeOnly: !(app.state && app.state.config.karaokeOnly === false)
     };
     app.searchRun = run;
-
+    var current = 0;
+    var page, first, reads, checked, continuing;
+    var footer = el("li", { class:"result-pager" });
+    var next = el("button", { type:"button", class:"btn btn-ghost", id:"more-results", onclick:function () {
+      if (app.searchBusy) return;
+      if (current + 1 < run.pages.length) display(current+1);
+      else loadPage();
+    }});
+    var prev = el("button", { type:"button", class:"btn btn-ghost", id:"prev-results", text:"Previous",
+      onclick:function () { if (!app.searchBusy) display(Math.max(0,first-1)); } });
+    var end = el("span", { class:"pager-end" });
+    footer.appendChild(prev);
+    footer.appendChild(next);
+    footer.appendChild(end);
     function stopped() { return app.searchRun !== run; }
-
-    function finish() {
-      if (stopped()) return;
-      app.searchBusy = false;
-      app.searchSweep = null;
-      if (!run.shown && !run.karaokeOnly) {
-        status.textContent =
-          "Nothing playable came back. Try different words, or paste a YouTube link.";
-        return;
-      }
-      if (!run.shown) {
-        status.textContent =
-          "Nothing here can be sung to. " +
-          (run.notKaraoke ? run.notKaraoke + " result" + (run.notKaraoke === 1 ? " was" : "s were") + " music videos or clips rather than karaoke tracks. " : "") +
-          "Try the song title with the artist, or paste a YouTube link.";
-        return;
-      }
-      status.textContent =
-        (light ? run.shown + (run.shown === 1 ? " result" : " results") : (run.shown - run.unsure) + " playable") +
+    function canFetch() {
+      return run.requests < 12 && (run.more || run.round < (run.karaokeOnly ? KN.search.VARIANTS : 1));
+    }
+    function summary() {
+      var count = 0;
+      for (var i = first; i <= current; i++) count += run.pages[i].length;
+      var start = run.pages.slice(0,first).reduce(function (n,group) { return n+group.length; },0);
+      var prefix = run.pages.length > 1 ? "Showing " + (start+1) + "–" + (start+count) + " · " : "";
+      return prefix + (light ? run.shown + (run.shown === 1 ? " result" : " results") : (run.shown-run.unsure) + " playable") +
         (run.unsure ? " · " + run.unsure + " unchecked" : "") +
         (run.dropped ? " · " + run.dropped + " cannot be embedded" : "") +
         (run.notKaraoke ? " · " + run.notKaraoke + " not karaoke" : "") +
-        (run.karaokeOnly ? "" : " · all YouTube") +
-        (run.source ? " · " + run.source : "");
+        (run.karaokeOnly ? "" : " · all YouTube") + (run.source ? " · " + run.source : "");
     }
-
-    function round() {
+    function pager() {
+      prev.hidden = first === 0;
+      next.hidden = current + 1 >= run.pages.length && (run.pages.length >= 8 || (!run.buffer.length && !canFetch()));
+      next.textContent = tv || current + 1 < run.pages.length ? "Next" : "Show more";
+      next.removeAttribute("aria-disabled");
+      end.textContent = next.hidden ? (run.pages.length >= 8 ? "Try a more specific search" : "End of results") : "";
+      results.appendChild(footer);
+      queuePanelScroll();
+    }
+    function display(index) {
+      var append = !tv && index === current + 1 && first === current;
+      var keep = footer.contains(document.activeElement);
+      footer.remove();
+      if (!append) { results.textContent = ""; first = index; }
+      current = index;
+      var rows = document.createDocumentFragment();
+      run.pages[index].forEach(function (item) { rows.appendChild(resultRow(item.video,item.unchecked)); });
+      var anchor = rows.firstChild;
+      results.appendChild(rows);
+      pager();
+      status.textContent = summary();
+      if (keep) ($(".add-btn",anchor) || $("button",anchor)).focus({preventScroll:true});
+      if (results.getClientRects().length) anchor.scrollIntoView({block:append ? "nearest" : "start"});
+    }
+    function finish(error) {
       if (stopped()) return;
-      run.round++;
-      KN.search
-        .search(q, run.round - 1, { karaokeOnly: run.karaokeOnly })
-        .then(function (out) {
-          if (stopped()) return;
-          run.source = out.source;
-
-          /* Two filters, cheapest first. Reading a title costs nothing and
-           * throws out the music videos and reaction clips before we spend a
-           * real YouTube embed asking whether each one would play. */
-          var fresh = [];
+      app.searchBusy = false;
+      app.searchSweep = null;
+      if (page.length) {
+        page.sort(function (a,b) { return a.rank-b.rank; });
+        previousMatches = page.map(function (item) { return item.video; }).concat(previousMatches).slice(0,40);
+        run.pages.push(page);
+        if (run.pages.length > 1) { display(run.pages.length-1); return; }
+      }
+      if (!run.pages.length) {
+        status.textContent = error || "No matching songs. Try a different title, artist or YouTube link.";
+        suggest(true);
+        if (run.buffer.length || (!error && canFetch())) {
+          pager();
+          results.insertBefore(footer, results.firstChild);
+        }
+        return;
+      }
+      status.textContent = summary();
+      pager();
+      if (!page.length) end.textContent = error ? "Couldn’t load more. Try again." : "No more matches on this page.";
+      if (!page.length && next.hidden && document.activeElement === next && !prev.hidden) prev.focus();
+    }
+    function fill() {
+      if (stopped()) return;
+      var initial = run.pages.length === 0;
+      // Bound both mirror reads and embed probes, including for a page with
+      // many blocked videos. Keep unused candidates for the next click.
+      if (page.length >= size || checked >= (light ? size : 24) ||
+          (page.length && !run.buffer.length && (!initial || light || page.length >= 10))) {
+        finish(); return;
+      }
+      if (run.buffer.length) {
+        var batch = run.buffer.splice(0, Math.min(size-page.length, (light ? size : 24)-checked));
+        var base = checked;
+        checked += batch.length;
+        app.searchSweep = KN.embed.filter(batch, {
+          cacheOnly: light, hideUnknown: !light,
+          concurrency: function () {
+            return document.body.classList.contains("tv-performance") && app.role === "host" ? 1 : KN.embed.POOL_SIZE;
+          },
+          onAccept: function (video, rank, verdict) {
+            if (stopped()) return;
+            run.shown++;
+            var item = {video:video,rank:base+rank,unchecked:verdict === KN.embed.UNKNOWN};
+            page.push(item);
+            if (initial) insertResult(video,item.rank,item.unchecked);
+          },
+          onProgress: function (p) {
+            if (!stopped() && !light) status.textContent = "Checking " + p.checked + "/" + p.total + "…";
+          },
+          onDone: function (p) {
+            if (stopped()) return;
+            app.searchSweep = null;
+            run.dropped += p.dropped;
+            run.unsure += p.unsure;
+            fill();
+          }
+        });
+        return;
+      }
+      var variants = run.karaokeOnly ? KN.search.VARIANTS : 1;
+      if (reads >= (continuing ? 2 : 3) || !canFetch() || (!continuing && run.round >= variants)) { finish(); return; }
+      reads++;
+      run.requests++;
+      var useMore = continuing && run.more;
+      var request = useMore ? run.more() : KN.search.search(q,run.round++,{
+        karaokeOnly:run.karaokeOnly, signal:controller && controller.signal
+      });
+      request.then(function (out) {
+        if (stopped()) return;
+        var fresh = [];
+        if (out) {
+          if (!run.source) run.source = out.source;
           out.results.forEach(function (v) {
-            if (run.seen[v.id]) return;
+            if (!v.id || run.seen[v.id]) return;
             run.seen[v.id] = true;
             if (run.karaokeOnly && KN.search.karaokeVerdict(v) === "no") { run.notKaraoke++; return; }
+            if (KN.embed.cached(v.id) === KN.embed.NO) { run.dropped++; return; }
             fresh.push(v);
           });
-
-          if (!fresh.length) { nextRound(); return; }
-
-          if (!light) status.textContent = "Checking which of these can play here…";
-          var base = (run.round - 1) * 1000;   // later rounds sort after earlier ones
-          app.searchSweep = KN.embed.filter(fresh, {
-            limit: light ? 12 : SEARCH_CHECK_LIMIT,
-            cacheOnly: light,
-            hideUnknown: !light,
-            concurrency: function () {
-              return document.body.classList.contains("tv-performance") && app.role === "host" ? 1 : KN.embed.POOL_SIZE;
-            },
-            onAccept: function (video, rank, verdict) {
-              if (stopped()) return;
-              run.shown++;
-              insertResult(video, base + rank, verdict === KN.embed.UNKNOWN);
-            },
-            onProgress: function (p) {
-              if (light || stopped()) return;
-              status.textContent = run.shown
-                ? run.shown + " playable so far · checking " + p.checked + "/" + p.total + "…"
-                : "Checking " + p.checked + "/" + p.total + "…";
-            },
-            onDone: function (p) {
-              if (stopped()) return;
-              app.searchSweep = null;
-              run.dropped += p.dropped;
-              run.unsure += p.unsure;
-              nextRound();
-            }
-          });
-        })
-        .catch(function (e) {
-          if (stopped()) return;
-          // A later round failing is not worth losing the rows we already have.
-          if (run.shown) { finish(); return; }
-          app.searchBusy = false;
-          status.textContent = e.message;
-          results.innerHTML = "";
-        });
+        }
+        if (useMore) run.more = fresh.length && out.more;
+        else if (!run.more) run.more = out && out.more;
+        run.buffer = fresh;
+        fill();
+      }, function (error) {
+        if (stopped()) return;
+        if (useMore && run.round < variants) { run.more = null; fill(); return; }
+        finish(error.message);
+      });
     }
-
-    function nextRound() {
-      if (stopped()) return;
-      /* The extra rounds re-ask in karaoke phrasings, so they only make sense
-       * in karaoke mode; a plain search takes the mirror's one page as-is. */
-      if (!run.karaokeOnly || run.shown >= (light ? 1 : SEARCH_TARGET) || run.round >= SEARCH_ROUNDS) { finish(); return; }
-      status.textContent = "Only " + run.shown + " so far — looking a bit harder…";
-      round();
+    function loadPage() {
+      app.searchBusy = true;
+      continuing = run.requests > 0;
+      if (continuing && !run.pages.length) results.textContent = "";
+      checked = reads = 0;
+      page = [];
+      next.setAttribute("aria-disabled","true");
+      next.textContent = "Loading…";
+      status.textContent = run.pages.length ? "Finding more songs…" : "Searching…";
+      fill();
     }
-
-    round();
+    first = 0;
+    loadPage();
   }
 
   /* The host already hears about its own additions through notice(); only a
@@ -3311,12 +3478,107 @@
     ]));
   }
 
+  // A video id identifies a search result. Only an exact queue sid can
+  // remove a request, even when a playlist contains repeats.
+  var queueIndex = Object.create(null);
+  var pendingAdds = Object.create(null);
+  var recentlyRemoved = new Map();
+  var lastQueue = "";
+  function canRemove(song) {
+    return canManage() || !!(app.clientId && song.addedById === app.clientId);
+  }
+
+  function queued(id) { return queueIndex[id]; }
+
+  function syncSearchButtons() {
+    var state = app.state;
+    if (!state) return;
+    var stamp = [state.now && state.now.sid, canManage(), app.clientId].concat(
+      state.queue.map(function (s) { return s.sid; })).join("/");
+    if (stamp === lastQueue) return;
+    lastQueue = stamp;
+    queueIndex = Object.create(null);
+    state.queue.forEach(function (s,i) {
+      if (!s.id) return;
+      var old = queued(s.id);
+      if (!old || (!canRemove(old.song) && canRemove(s))) queueIndex[s.id] = {song:s,position:i+1};
+    });
+    if (state.now && state.now.id) queueIndex[state.now.id] = {playing:true,song:state.now};
+    Object.keys(pendingAdds).forEach(function (id) {
+      if (queued(id)) { clearTimeout(pendingAdds[id]); delete pendingAdds[id]; }
+    });
+    $$("#results .add-btn").forEach(updateSearchButton);
+  }
+
+  function updateSearchButton(button) {
+    var id = button.dataset.video;
+    var info = queued(id);
+    var song = info && info.song;
+    var removable = info && !info.playing && canRemove(song);
+    var state = !info ? (pendingAdds[id] ? "pending" : "add") :
+      info.playing ? "playing" : removable ? "added" : "queued";
+    var stamp = [state,info && info.position,song && song.sid].join("/");
+    if (button.knStamp === stamp) return;
+    button.knStamp = stamp;
+    button.dataset.state = state;
+    button.dataset.sid = removable ? song.sid : "";
+    var text = info ? (info.playing ? "Playing" : (removable ? "✓ Added" : "Queued") + " #" + info.position) :
+      pendingAdds[id] ? "Adding…" : "+ Add";
+    button.textContent = text;
+    if (removable) button.appendChild(el("span",{class:"remove-sign",text:"−","aria-hidden":"true"}));
+    button.setAttribute("aria-disabled",state === "add" || removable ? "false" : "true");
+    button.title = removable ? "Remove from queue" : info ? "Requested by " + song.addedBy : text;
+    button.setAttribute("aria-label",text + " · " + button.knTitle + (info ? " · " + button.title : ""));
+    var by = $(".requester",button.closest(".row"));
+    by.textContent = info && song.addedBy ? "Requested by " + song.addedBy : "";
+  }
+
+  function requestSong(v, button) {
+    var info = queued(v.id);
+    if (info) {
+      if (!info.playing && canRemove(info.song) && info.song.sid === button.dataset.sid && Date.now()-(button.knAddedAt || 0) > 550) {
+        dispatch({type:CMD.REMOVE,sid:info.song.sid});
+      }
+      return;
+    }
+    if (pendingAdds[v.id]) return;
+    button.knAddedAt = Date.now();
+    if (app.role === "guest") {
+      pendingAdds[v.id] = setTimeout(function () {
+        delete pendingAdds[v.id];
+        $$("#results .add-btn").forEach(updateSearchButton);
+      },5000);
+      updateSearchButton(button);
+    }
+    if (!dispatch({type:CMD.ADD,video:v,unique:true})) {
+      clearTimeout(pendingAdds[v.id]);
+      delete pendingAdds[v.id];
+      updateSearchButton(button);
+    }
+  }
+
+  function offerUndo(sid) {
+    var old = $("#undo-removal");
+    if (old) old.remove();
+    var room = app.net;
+    var bar = el("div",{id:"undo-removal",class:"toast undo-removal"},[
+      "Removed from queue",
+      el("button",{type:"button",class:"btn btn-sm btn-ghost",text:"Undo",onclick:function () {
+        if (app.net === room) dispatch({type:CMD.UNDO_REMOVE,sid:sid});
+        bar.remove();
+      }})
+    ]);
+    $("#toasts").appendChild(bar);
+    setTimeout(function () { bar.remove(); },6000);
+  }
+
   function resultRow(v, unchecked) {
+    var favorite = LIB.hasSong(v.id);
     var star = el("button", {
-      class: "icon-btn star" + (LIB.hasSong(v.id) ? " on" : ""),
+      class: "icon-btn star" + (favorite ? " on" : ""),
       title: "Save to your library",
       "aria-label": "Save to your library",
-      "aria-pressed": LIB.hasSong(v.id) ? "true" : "false",
+      "aria-pressed": favorite ? "true" : "false",
       onclick: function () {
         var saved = LIB.toggleSong(v);
         KN.setIcon(this, saved ? "star-filled" : "star");
@@ -3325,7 +3587,7 @@
         toast(saved ? "Saved “" + v.title + "”" : "Removed from saved");
         renderLibrary();
       }
-    }, [KN.icon(LIB.hasSong(v.id) ? "star-filled" : "star")]);
+    }, [KN.icon(favorite ? "star-filled" : "star")]);
 
     /* Nine times in ten this is what the room came for, and it should be
      * findable at a glance in a list of twenty. The badge is only put on the
@@ -3352,15 +3614,16 @@
         star,
         btn("plus", app.role ? "Add to a playlist or the roulette" : "Add to a playlist", function () { openPicker(v); })
       ],
-      app.role
-        ? el("button", {
-            class: "add-btn",
-            text: "Add",
-            onclick: function () {
-              if (dispatch({ type: CMD.ADD, video: v })) confirmAdded(v.title);
-            }
-          })
-        : null);
+      app.role ? el("button", {
+        class:"add-btn", type:"button", "data-video":v.id,
+        onclick:function () { requestSong(v,this); }
+      }) : null);
+    if (app.role) {
+      var action = $(".add-btn",row);
+      action.knTitle = v.title;
+      $(".row-meta",row).insertBefore(el("div",{class:"requester"}),$(".row-foot",row));
+      updateSearchButton(action);
+    }
     if (sure) row.appendChild(el("span", { class: "karaoke-badge", text: "Karaoke" }));
     return row;
   }
@@ -3764,6 +4027,10 @@
 
   function switchTab(name) {
     var changed = app.tab !== name;
+    if (changed && app.tab === "search") {
+      var box = panelScroller();
+      searchPosition = {box:box, top:box ? box.scrollTop : global.scrollY, focus:searchFocus};
+    }
     app.tab = name;
     $$(".tab").forEach(function (b) {
       var on = b.dataset.tab === name;
@@ -3775,6 +4042,18 @@
     var panels = $(".panels");
     if (changed && panels) panels.scrollTop = 0;
     syncSearchKeyboard();
+    if (name === "search" && changed) {
+      if (!$("#q").value.trim()) suggest();
+      if (searchPosition) {
+        var saved = searchPosition;
+        var scroller = panelScroller();
+        if (scroller && scroller === saved.box) scroller.scrollTop = saved.top;
+        else if (!scroller && !saved.box) global.scrollTo(0,saved.top);
+        if (document.body.classList.contains("kn-dpad") && saved.focus && saved.focus.isConnected) {
+          saved.focus.focus({preventScroll:true});
+        }
+      }
+    }
     queuePanelScroll();
     if (name === "library") mountLibrary("library-slot-room");
     if (name === "games") renderGames();
@@ -3991,7 +4270,7 @@
 
   /* Also the ?v= on every asset in index.html and in sw.js SHELL_FILES.
    * tools/version-check.js fails the build if the three drift apart. */
-  var APP_VERSION = "2.11.0";
+  var APP_VERSION = "2.12.0";
   var UPDATE_CHECK_MS = 30 * 60 * 1000;
 
   var swReg = null;
@@ -5004,6 +5283,7 @@
     var stageQ = $("#stage-q");
     stageQ.addEventListener("input", function () {
       $("#q").value = this.value;
+      searchEdited();
       if (this.value && app.tab !== "search") switchTab("search");
     });
     $("#stage-search").addEventListener("submit", function (e) {
@@ -5023,6 +5303,8 @@
     syncFullscreen();
 
     // search
+    $("#q").addEventListener("input",searchEdited);
+    $("#search-root").addEventListener("focusin",function (e) { searchFocus = e.target; });
     $("#search-form").addEventListener("submit", function (e) { e.preventDefault(); runSearch(); });
 
     /* ---- library ---- */
