@@ -703,6 +703,41 @@
     self.peerId = id;
     self.token = token;
 
+    // Never expose the resume credential as the guest id in a shared snapshot.
+    // Both transports use this same host-private lookup across reloads.
+    var cloudHost, cloudOnline = false;
+    self.aliases = opts.aliases || {};
+    function publicId(privateId) {
+      if (!KN.cloud) return privateId;
+      if (!self.aliases[privateId]) self.aliases[privateId] = "kn_" + rid(24);
+      return self.aliases[privateId];
+    }
+    if (KN.cloud) {
+      self.roomSecret = opts.roomSecret || rid(32);
+      cloudHost = KN.cloud.host(self.code, self.roomSecret, {
+        status:function (online, percent) {
+          cloudOnline = online;
+          self.emit("cloud",online,percent);
+        },
+        join:function (link) {
+          var cid = link.id = publicId(link.id);
+          if (banned[cid]) { link.destroy(); return; }
+          var old = links[cid];
+          links[cid] = link;
+          if (old) old.destroy("replaced");
+          self.emit("guest-open",link);
+        },
+        message:function (link,data) {
+          if (links[link.id] === link) self.emit("guest-message",link,data);
+        },
+        left:function (link) {
+          if (links[link.id] !== link) return;
+          delete links[link.id];
+          self.emit("guest-close",link,"cloud-offline");
+        }
+      });
+    }
+
     // Warm the existing short-lived credential cache while registering.
     // configureRelay still validates it and reports any outage on a join.
     if (relayEndpoint) relayConfig().catch(function () {});
@@ -725,8 +760,8 @@
     function onSignal(broker, msg) {
       var p = msg.payload || {};
       var wire = readWireId(p);
-      var cid = wire.connectionId;
-      if (!cid) return;
+      if (!/^kn_[a-z0-9]{10,64}$/.test(wire.connectionId || "")) return;
+      var cid = publicId(wire.connectionId);
 
       if (banned[cid]) return;   // kicked: their offers stop being interesting
 
@@ -813,10 +848,11 @@
      * second so the guest list is not a room full of ghosts. */
     function onWake() {
       if (stopped) return;
+      if (cloudHost) cloudHost.wake();
       brokers.forEach(function (b) { b.check(); });
       Object.keys(links).forEach(function (k) {
         var link = links[k];
-        if (link.isOpen()) link.recover();
+        if (!link.cloud && link.isOpen()) link.recover();
       });
       self.emit("wake");
     }
@@ -849,7 +885,7 @@
     };
 
     self.onlineBrokers = function () {
-      return brokers.filter(function (b) { return b.isOpen(); }).length;
+      return (cloudOnline ? 1 : 0) + brokers.filter(function (b) { return b.isOpen(); }).length;
     };
 
     self.wake = onWake;
@@ -858,6 +894,7 @@
       if (stopped) return;
       stopped = true;
       if (unwake) { unwake(); unwake = null; }
+      if (cloudHost) cloudHost.stop();
       brokers.forEach(function (b) { b.close(); });
       Object.keys(links).forEach(function (k) { links[k].destroy("host-stopped"); });
       links = {};
@@ -945,8 +982,51 @@
       }, ms || OFFER_TIMEOUT_MS);
     }
 
+    var nextCloud = 0;
+    function tryCloud() {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+      teardown();
+      var a = att = { gen:++gen, cloud:true, deadline:Date.now()+4500 };
+      setPhase("cloud");
+      setState("connecting","cloud");
+      a.link = KN.cloud.guest(self.code,connectionId,{
+        open:function () {
+          if (att !== a) return;
+          clearTimeout(a.timer);
+          a.connected = true;
+          attempt = 0;
+          setPhase("sync");
+          setState("connected","cloud");
+          self.emit("open");
+        },
+        message:function (data) { if (att === a) self.emit("message", data); },
+        close:function (reason) {
+          if (att !== a || stopped) return;
+          teardown();
+          if (a.connected) self.emit("closed",reason);
+          // A dropped live socket gets a fresh cloud attempt first. If the
+          // service fails, use the existing WebRTC path with the same id.
+          if (a.connected && reason !== 4003 && reason !== 4029) {
+            setState("retrying","cloud-offline");
+            retryTimer = setTimeout(startAttempt,250 + Math.random()*250);
+          } else {
+            nextCloud = reason === 4029 ? (Math.floor(Date.now()/86400000)+1)*86400000 : Date.now()+5000;
+            setState("retrying","cloud-offline");
+            startAttempt();
+          }
+        }
+      });
+      a.timer = setTimeout(function () {
+        if (att !== a || a.connected) return;
+        nextCloud = Date.now()+5000;
+        startAttempt();
+      }, 4500);
+    }
+
     function startAttempt() {
       if (stopped || !claimed) return;
+      if (KN.cloud && Date.now() >= nextCloud) { tryCloud(); return; }
       if (Date.now() < relayLimitedUntil) {
         // Focus, Retry and a new room in this tab share the same cooldown.
         if (!retryTimer) {
@@ -1276,6 +1356,7 @@
       if (self.isOpen()) { onWake("retry"); return; }
       // Repeated taps must not tear down a mobile relay still negotiating.
       if (att && Date.now() < att.deadline) {
+        if (att.cloud) return;
         att.broker.check();
         if (!att.soft && Date.now() - att.lastSent >= 1000) sendOffer(att);
         return;

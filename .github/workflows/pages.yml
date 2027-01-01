@@ -6,6 +6,7 @@ on:
     paths:
       - 'web/**'
       - 'services/turn-credentials/**'
+      - 'services/rooms/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -44,6 +45,42 @@ jobs:
             exit "${test_status[0]}"
           fi
           exit "${test_status[1]}"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Deploy the room service
+        if: github.ref == 'refs/heads/main' && vars.DISABLE_CLOUD_ROOMS != 'true'
+        working-directory: services/rooms
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -eo pipefail
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Missing Workers deployment credentials. See services/rooms/README.md."
+            exit 1
+          fi
+          log="$RUNNER_TEMP/room-deploy.log"
+          if ! npx --yes wrangler@4.156.1 deploy 2>&1 | tee "$log"; then
+            echo "::error::Room deployment failed. Verify Workers Scripts edit access, the account ID and SQLite Durable Objects support."
+            exit 1
+          fi
+          url=$(grep -oE 'https://karaokenatin-rooms\.[A-Za-z0-9-]+\.workers\.dev' "$log" | head -n 1)
+          echo "ROOM_ENDPOINT=${url/https:/wss:}" >> "$GITHUB_ENV"
+      - name: Verify a live room before publishing
+        if: github.ref == 'refs/heads/main' && vars.DISABLE_CLOUD_ROOMS != 'true'
+        working-directory: services/rooms
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if node smoke.mjs "$ROOM_ENDPOINT" https://augustof2022.github.io; then
+              echo "::notice::Verified live room at $ROOM_ENDPOINT"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Room WebSocket check failed. Keeping the previous site live."
+          exit 1
       - name: Prepare static website
         env:
           TURN_CREDENTIALS_URL: ${{ vars.TURN_CREDENTIALS_URL }}
