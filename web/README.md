@@ -72,12 +72,18 @@ build step, and no CDN — every byte is in this folder.
 
 Room connections are the part that actually breaks in the wild, so redundancy is layered:
 
-- **Two brokers, not one.** The host registers on *all* of them simultaneously; a guest walks
-  the list until one answers. Either can be down without the room noticing.
-- **STUN + TURN.** Several STUN servers, plus a public TURN relay so links still form behind
-  symmetric NAT, where plain peer-to-peer fails.
-- **Heartbeats.** Every data channel pings; twenty seconds of silence is treated as death
-  rather than waiting for a TCP timeout that may never come.
+- **Room services.** The host registers on both brokers. A guest gives the preferred
+  broker 750 ms before trying a second socket. Only the first answer starts a peer
+  connection. A recently unavailable backup can be skipped for five minutes.
+- **STUN and TURN.** The offer and answer each wait up to 150 ms for the first
+  network address. Later addresses, including relay routes for mobile networks,
+  follow separately. A lost offer is sent again with the same connection ID.
+  The optional credential Worker limits requests to ten per minute per public IP.
+  A visible HTTP 429 response explains the delay on that device and pauses
+  credential requests in that tab for one minute. Other network errors don't
+  identify a quota and receive the general connection warning.
+- **Heartbeats.** Both sides send a ping every five seconds. After three silent
+  intervals a foreground guest checks whether the connection still works.
 - **Backoff with jitter** on every reconnect, so a flapping network does not turn into a
   stampede — capped hard while the tab is on screen, because somebody is watching it.
 - **Snapshot state.** The host broadcasts the whole room state on every change, so a guest
@@ -88,8 +94,9 @@ Room connections are the part that actually breaks in the wild, so redundancy is
   restored with the same identity and prior host approval. Reopening the site or the same
   room link resumes the saved session automatically, within the 12-hour resume window.
   Explicitly leaving, closing the room, or being removed clears the saved session.
-  On browsers with Web Locks, a second live tab gets its own identity instead of
-  repeatedly replacing the first tab's connection.
+  On browsers with Web Locks and BroadcastChannel, a new QR tab can take over
+  the saved identity from a hidden tab in the same browser. Two visible tabs
+  still get separate identities. A frozen tab may be unable to hand off.
 
 ### Coming back
 
@@ -102,10 +109,12 @@ page believed about its connection was frozen along with it, so none of it can b
   signal iOS Safari gives), and a clock-gap check for the case none of those fire at all — a
   laptop that slept with this tab in front, where the page never lost focus and every timer in
   it simply stopped. Both roles listen: a host nobody can find is as dead as a guest.
-- **Allow time to wake.** Wake events share a liveness probe with a ten-second reply window.
-  A missing reply alone does not destroy an open channel; a foreground page allows a full
-  minute of silence before rebuilding it. A timer gap across a freeze resets that grace
-  period, and a transient ICE disconnect gets twenty seconds to recover.
+- **Allow time to wake.** A foreground phone gives a silent channel two chances
+  to reply. It requests the queue alongside the first probe and ignores snapshots
+  buffered before the reply. A completely silent channel has nine seconds
+  to recover. A reported disconnect on an established link gets
+  four seconds to recover. The host keeps a longer grace period for sleeping guests.
+  Slow mobile handshakes still have up to 30 seconds after the answer arrives.
 - **One attempt at a time.** Reconnection is a single supervised attempt guarded by a
   generation counter, with every timer owned and cancellable. Wake-ups used to each start a
   fresh attempt without cancelling the one already scheduled — all sharing one connection id,
@@ -163,11 +172,13 @@ YouTube’s own player controls are available on the video. If playback buffers,
 open its settings menu and try **Quality → 480p or 360p**, when that menu is
 available. The app does not force a resolution; YouTube controls quality selection.
 Use the room’s fullscreen button to retain the join QR code and score overlays.
-For older Android devices, **TV performance mode** turns on automatically when
-they can be recognized; otherwise enable it under **Setup**. It reduces room
-animations and limits background search checks during playback. Search may be
-slower, but YouTube playback and its controls remain independent. Idle search
-players are released after a short delay. You can turn this mode off at any time.
+If Chrome shows a memory warning while searching or adding songs, turn on
+**Setup → Low-memory search** on the host. It defaults on for recognized TVs,
+projectors, non-phone Android browsers, devices reporting at most 2 GB of RAM
+and tabs restored after a browser discard. You can also search on a guest
+phone and leave the projector playing. **TV performance mode** separately
+reduces effects and limits regular search checks to one at a time. Both
+preferences are saved on the device.
 
 In the normal view, playback and view controls sit below the host video.
 Choose **Minimize player** to make more room for search and the queue. On wide
@@ -221,7 +232,13 @@ Search does not go through the room: each phone asks the public mirrors
 directly, so a search that comes back empty says nothing about the room's
 connection.
 
-### Only what can actually play
+### Checking whether songs can play
+
+In **Low-memory search**, the host opens no extra YouTube frames. It checks
+the saved verdicts for the first 12 candidates, hides known failures and
+marks unknown results **unchecked**. Pasted links also use the cache.
+Playback may skip a blocked song. Turn this setting off for the regular
+checks below. Guest phones continue to check their own searches.
 
 A mirror returns plenty of videos the host screen can never show: the owner
 disabled embedding, the upload is private, the video is gone. Those used to reach

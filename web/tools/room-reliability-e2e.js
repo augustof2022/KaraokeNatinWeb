@@ -93,6 +93,8 @@ async function main() {
     await host.evaluate(() => window.__hostEvents["guest-close"]({id:"failed"}, "relay-unavailable"));
     assert.equal(await host.locator("#fs-pending").isVisible(), true, "the host sees connection failures in fullscreen");
     assert.ok((await host.locator("#fs-connection-status").textContent()).includes("unavailable"));
+    await host.evaluate(() => window.__hostEvents["guest-close"]({id:"limited"}, "relay-limited"));
+    assert.match(await host.locator("#fs-connection-status").textContent(), /wait a minute/);
     await host.evaluate(() => { window.__alice = window.__fakeJoin("alice", "Alice"); });
     await host.locator("#fs-pending:not([hidden])").waitFor();
     const joinBox = await host.locator("#fs-join").boundingBox();
@@ -153,6 +155,28 @@ async function main() {
     await host.keyboard.type("karaoke test");
     assert.equal(await host.locator("#q").inputValue(), "karaoke test");
     await host.locator("#search-form button[type=submit]").click();
+    assert.equal(await host.locator("#cfg-light-search").isChecked(), true, "the projector uses low-memory search by default");
+    await host.locator("#results .row-result").nth(2).waitFor();
+    assert.equal(await host.locator("#results .row-flag").count(), 3);
+    assert.equal(await host.locator("#kn-probes iframe").count(), 0);
+    assert.equal(await host.evaluate(() => window.__probeCues.length), 0);
+    await host.locator("#results .add-btn").first().click();
+    await host.waitForFunction(() => KN.app.state.queue.length === 1);
+    await host.evaluate(() => {
+      window.__firstRow = document.querySelector("#queue .row");
+      window.__firstFullRow = document.querySelector("#fs-queue-list li");
+    });
+    await host.locator("#results .add-btn").nth(1).click();
+    await host.waitForFunction(() => KN.app.state.queue.length === 2);
+    assert.ok(await host.evaluate(() => !!window.__firstRow && !!window.__firstFullRow &&
+      window.__firstRow === document.querySelector("#queue .row") &&
+      window.__firstFullRow === document.querySelector("#fs-queue-list li")), "appending keeps existing queue nodes");
+    assert.equal(await host.evaluate(() => JSON.stringify(window.__playerCalls)), before);
+    console.log("  ok   projector search opens no extra players and appending songs reuses both queues");
+    await host.locator('.tab[data-tab="config"]').click();
+    await host.locator("#cfg-light-search").uncheck();
+    await host.locator('.tab[data-tab="search"]').click();
+    await host.locator("#search-form button[type=submit]").click();
     await host.waitForFunction(() => window.__probeCues.length >= 1);
     await host.waitForTimeout(600);
     assert.equal(await host.evaluate(() => window.__probeCues.length), 1, "TV host checks one video at a time during playback");
@@ -168,6 +192,7 @@ async function main() {
     await host.reload();
     await host.waitForFunction(() => !!window.KN.app.player);
     assert.equal(await host.locator("#cfg-tv-performance").isChecked(), false, "an explicit opt-out overrides TV detection");
+    assert.equal(await host.locator("#cfg-light-search").isChecked(), false, "the search setting survives a reload");
     await host.locator('.tab[data-tab="config"]').click();
     await host.locator("#cfg-tv-performance").check();
     assert.equal(await host.evaluate(() => localStorage.getItem("kn:tv-performance")), "1");
@@ -221,6 +246,11 @@ async function main() {
     assert.equal(await guest.locator("#guest-retry").isVisible(), false, "a couple of automatic retries are not a failure yet");
     await guest.evaluate(() => window.__guest.handlers.state("retrying", "host-unreachable"));
     await guest.locator("#guest-retry").waitFor({ state: "visible" });
+    await guest.evaluate(() => window.__guest.handlers.state("retrying", "relay-limited"));
+    assert.match(await guest.locator("#guest-reconnect-text").textContent(), /retry automatically in about a minute/);
+    assert.equal(await guest.locator("#guest-retry").isHidden(), true);
+    assert.equal(await guest.locator("#guest-leave").isVisible(), true);
+    await guest.evaluate(() => window.__guest.handlers.state("connecting", "broker"));
     await guest.locator("#guest-retry").click();
     assert.equal(await guest.evaluate(() => window.__guest.retries), 1);
     await guest.evaluate(() => { window.__guest.open = true; window.__guest.handlers.state("connected"); });
@@ -233,7 +263,14 @@ async function main() {
     await guest.locator("#guest-reconnect").waitFor({ state: "hidden" });
     // Back from another app: the channel is verified before actions are
     // accepted, but a quick resync never puts the full-screen dialog up.
-    await guest.evaluate(() => window.__guest.handlers.checking("wake"));
+    await guest.evaluate(() => {
+      window.__guest.sent = [];
+      window.__guest.handlers.checking("wake");
+      const s = window.KN.room.createState("ABCDEF"); s.rev = 9;
+      window.__guest.handlers.message({ type: "STATE", rev: 9, state: s });
+    });
+    assert.deepEqual(await guest.evaluate(() => window.__guest.sent.map(m => m.type)), ["RESYNC"], "request the queue alongside the wake probe");
+    assert.equal(await guest.evaluate(() => window.KN.app.state.rev), 10, "a snapshot buffered before the probe cannot unlock controls");
     assert.equal(await guest.locator("#guest-reconnect").isHidden(), true, "a brief wake check does not cover the room");
     assert.equal(await guest.locator("#view-room").getAttribute("inert"), null, "the room stays readable while it resyncs");
     assert.equal(await guest.locator("#conn").textContent(), "reconnecting…");
@@ -247,6 +284,7 @@ async function main() {
       window.__guest.handlers.message({ type: "STATE", rev: 10, state: s });
     });
     assert.equal(await guest.locator("#conn").textContent(), "connected");
+    assert.deepEqual(await guest.evaluate(() => window.__guest.sent.map(m => m.type)), ["RESYNC"], "a healthy wake only needs one snapshot");
     await guest.waitForTimeout(5300);
     assert.equal(await guest.locator("#guest-reconnect").isHidden(), true, "a resync inside the quiet window never shows the dialog");
     // A wake check that takes longer does bring the dialog up, and keeps it up.

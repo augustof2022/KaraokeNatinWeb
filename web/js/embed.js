@@ -267,11 +267,14 @@
   /* ---------------- public API ---------------- */
 
   /** check(id) -> Promise<'yes'|'no'|'unknown'>. Never rejects. */
-  function check(id) {
+  function check(id, cacheOnly) {
     if (!id) return Promise.resolve(UNKNOWN);
     if (Object.prototype.hasOwnProperty.call(cache, id)) {
       return Promise.resolve(cache[id] ? YES : NO);
     }
+    // A projector can have enough RAM for playback but none for another
+    // YouTube frame. A missing cached result is never a positive verdict.
+    if (cacheOnly) return Promise.resolve(UNKNOWN);
     return acquire().then(function (slot) {
       if (!slot) return UNKNOWN;
       return slot.probe(id).then(function (verdict) {
@@ -357,7 +360,7 @@
       while (active < limit && next < list.length) {
         (function (video, rank) {
           active++;
-          check(video.id).then(function (verdict) {
+          check(video.id, opts.cacheOnly).then(function (verdict) {
             active--;
             if (cancelled) return;
             stats.checked++;

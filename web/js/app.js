@@ -119,7 +119,6 @@
     guestNames: {},    // host only: link.id -> display name
     searchBusy: false,
     playerError: false,    // host only: the stage is showing a load failure
-    lastResults: [],
     searchSweep: null,   // in-flight playability sweep; cancelled by the next search
     searchRun: null,     // the multi-round search it belongs to
     waiting: false,      // guest only: still in the lobby
@@ -171,6 +170,7 @@
     app.approved = app.approved || {};
     var room = app.state;
     function currentRoom() { return app.role === "host" && app.state === room; }
+    var nextLimitNotice = 0;
 
     app.net = KN.net.host(code, {
       token: app.hostToken,
@@ -188,7 +188,13 @@
         "guest-connecting": function () { if (currentRoom()) { app.hostJoinError = ""; renderLobby(); } },
         "guest-close": function (link, reason) {
           if (!currentRoom()) return;
-          if (reason === "relay-unavailable") app.hostJoinError = "The connection service is unavailable. New guests are retrying automatically.";
+          if (reason === "relay-limited") {
+            app.hostJoinError = "Too many connection requests. New guests may need to wait a minute. You can keep singing.";
+            if (Date.now() >= nextLimitNotice && !document.fullscreenElement && !windowStage) {
+              nextLimitNotice = Date.now() + 60000;
+              toast(app.hostJoinError, "warn");
+            }
+          } else if (reason === "relay-unavailable") app.hostJoinError = "The connection service is unavailable. New guests are retrying automatically.";
           else if (reason === "connect-timeout" || reason === "answer-failed") app.hostJoinError = "A guest connection could not finish. Waiting for another attempt…";
           delete app.guestNames[link.id];
           if (incomingBackdrop && incomingBackdrop.linkId === link.id) dropIncomingBackdrop();
@@ -1406,6 +1412,7 @@
 
     var room = app.state;
     var net;
+    var verifying = false;
     function currentRoom() { return app.role === "guest" && app.net === net; }
     net = KN.net.join(code, {
       state: function (s, detail) {
@@ -1413,8 +1420,9 @@
         app.connection = s;
         app.joinDetail = detail || "";
         if (s === "retrying") { app.joinFailure = detail || ""; app.joinFailCount = (app.joinFailCount || 0) + 1; }
+        if (s === "connecting" && app.joinFailure === "relay-limited") app.joinFailure = "";
         if (s === "connected") app.joinFailCount = 0;
-        if (s !== "connected") app.guestSynced = false;
+        if (s !== "connected") { app.guestSynced = false; verifying = false; }
         renderConnection(detail);
       },
       open: function () {
@@ -1423,18 +1431,32 @@
         app.net.send({ type: CMD.HELLO, name: app.name || "Guest" });
         app.net.send({ type: CMD.RESYNC });
       },
-      message: function (data) { if (currentRoom()) onHostMessage(data); },
+      message: function (data) {
+        // Snapshots queued while the browser was asleep can precede the pong.
+        if (currentRoom() && !(verifying && data && data.type === MSG.STATE)) onHostMessage(data);
+      },
       progress: function (phase) { if (currentRoom()) { app.joinPhase = phase; renderConnection(); } },
       closed: function () { if (currentRoom()) { app.guestSynced = false; renderConnection(); } },
-      checking: function () { if (currentRoom()) { app.guestSynced = false; renderConnection(); } },
+      checking: function (reason) {
+        if (!currentRoom()) return;
+        verifying = true;
+        app.guestSynced = false;
+        renderConnection();
+        if (reason !== "connection interrupted" && navigator.onLine !== false && net.isOpen()) {
+          net.send({ type: CMD.RESYNC });
+        }
+      },
       wake: function () {
         if (!currentRoom()) return;
-        // The channel proved itself alive, but it was deaf while we were away.
-        app.net.send({ type: CMD.HELLO, name: app.name || "Guest" });
-        app.net.send({ type: CMD.RESYNC });
+        verifying = false;
         persistGuest();
+      },
+      handoff: function () {
+        if (!currentRoom()) return;
+        leave({ handoff: true });
+        $("#resume-text").textContent = "Room " + code + " is open in another tab.";
       }
-    }, { connectionId: identity });
+    }, { connectionId: identity, resume: !!(identity && saved && saved.code === code && saved.connectionId === identity) });
     app.net = net;
 
     persistGuest();
@@ -1555,7 +1577,7 @@
     return true;
   }
 
-  function leave() {
+  function leave(opts) {
     var net = app.net;
     if (app.role === "guest" && app.state) {
       try { sessionStorage.removeItem("kn:guest:identity:" + app.state.code); } catch (e) { /* storage unavailable */ }
@@ -1580,7 +1602,7 @@
     hideScore();
     hideUpNext();
     if (KN.stats) KN.stats.endSession();
-    forget(STORE.guest);
+    if (!opts || !opts.handoff) forget(STORE.guest);
     app.role = null;
     app.guestSynced = false;
     app.guestEverConnected = false;
@@ -2166,7 +2188,7 @@
     badge.title = detail ? "via " + detail : "";
     updateGuestReconnect();
     // Retry is not offered while a brief reconnect is still sorting itself out.
-    $("#retry-btn").hidden = app.role !== "guest" || displayState === "connected" || reconnectQuiet();
+    $("#retry-btn").hidden = app.role !== "guest" || displayState === "connected" || reconnectQuiet() || app.joinDetail === "relay-limited";
   }
 
   function guestReady() {
@@ -2179,7 +2201,7 @@
   /* The overlay offers "Retry now" only once the join is clearly stuck. The connection retries on its own, so showing a Retry
    * button the instant a guest presses Join reads as "it already failed".
    * Stuck = offline, a few failed attempts in a row, or no luck for a while. */
-  var RECONNECT_ACTIONS_AFTER_MS = 15000;
+  var RECONNECT_ACTIONS_AFTER_MS = 5000;
   var RECONNECT_ACTIONS_AFTER_FAILURES = 3;
   /* A guest who was already in the room and just came back (from another app,
    * a locked screen, a Wi-Fi blip) is usually synced again in well under a
@@ -2261,6 +2283,7 @@
         "host-unreachable": "The host did not answer yet. Keep its room page open; we’re trying again automatically.",
         "peer-timeout": "The host answered, but the connection between the networks did not finish. Trying again automatically.",
         "ice-failed": "The network could not connect the devices. Trying again automatically.",
+        "relay-limited": "Too many connection requests from this network. Keep this page open. We’ll retry automatically in about a minute.",
         "relay-unavailable": "The connection service is temporarily unavailable. Trying again automatically."
       };
       message.textContent = navigator.onLine === false ? "Your device is offline. Room controls will return after you reconnect." :
@@ -2271,7 +2294,7 @@
     }
     if (blocked) {
       var retryButton = $("#guest-retry");
-      var showRetry = reconnectNeedsAction();
+      var showRetry = reconnectNeedsAction() && app.joinDetail !== "relay-limited";
       var revealing = retryButton.hidden && showRetry;
       retryButton.hidden = !showRetry;
       $("#guest-reconnect .modal").classList.toggle("is-offline", navigator.onLine === false);
@@ -2817,6 +2840,22 @@
     if (target && target.offsetParent !== null) target.focus({ preventScroll: true });
   }
 
+  // Appending one song used to recreate every thumbnail, button and listener
+  // twice, including the fullscreen queue. Keep unchanged rows in place.
+  function syncQueueItems(list, songs, makeItem) {
+    while (list.children.length > songs.length) list.lastElementChild.remove();
+    songs.forEach(function (song, i) {
+      var old = list.children[i];
+      var key = JSON.stringify([song.sid, song.kind, song.title, song.author,
+        song.addedBy, song.duration, song.thumb]);
+      if (old && old.knQueueKey === key) return;
+      var node = makeItem(song, i);
+      node.knQueueKey = key;
+      if (old) list.replaceChild(node, old);
+      else list.appendChild(node);
+    });
+  }
+
   /** Fullscreen's one-row queue along the top. Choosing a song plays it now. */
   function renderFsQueue() {
     var strip = $("#fs-queue");
@@ -2826,8 +2865,7 @@
     var songs = app.role === "host" && s ? s.queue : [];
     strip.hidden = !songs.length;
     keepFocus(list, function () {
-      list.innerHTML = "";
-      songs.forEach(function (song, i) {
+      syncQueueItems(list, songs, function (song, i) {
         var game = KN.games.isGameCard(song);
         var who = game ? "Song Roulette" : (song.addedBy || "");
         var item = el("button", {
@@ -2845,7 +2883,7 @@
           ]),
           el("span", { class: "sr-only", text: "Play now" })
         ]);
-        list.appendChild(el("li", {}, [item]));
+        return el("li", {}, [item]);
       });
     });
     syncStageToggles();
@@ -2859,16 +2897,13 @@
   function renderQueueList() {
     var s = app.state;
     var list = $("#queue");
-    list.innerHTML = "";
     $("#queue-count").textContent = String(s.queue.length);
     $("#queue-count").hidden = !s.queue.length;
     // Emptying somebody else's night out is a host's call, not a guest's.
     $("#clear-btn").hidden = !canManage();
     $("#clear-btn").disabled = !s.queue.length;
     $("#queue-empty").hidden = !!s.queue.length;
-    if (!s.queue.length) return;
-
-    s.queue.forEach(function (song, i) {
+    syncQueueItems(list, s.queue, function (song, i) {
       var game = KN.games.isGameCard(song);
 
       /* The handle exists to say the row can be picked up. Arrows alone never
@@ -2902,7 +2937,7 @@
         ]);
       row.setAttribute("data-sid", song.sid);
       armDrag(row, handle, song.sid);
-      list.appendChild(row);
+      return row;
     });
   }
 
@@ -2995,11 +3030,15 @@
 
   function thumb(cls, src) {
     if (!src) return el("span", { class: cls + " thumb-missing" }, [KN.icon("music")]);
+    if (lowMemorySearch() && /^https:\/\/i\.ytimg\.com\/vi\//.test(src)) {
+      src = src.replace(/\/mqdefault\.jpg$/, "/default.jpg");
+    }
     return el("img", {
       class: cls,
-      src: src,
       alt: "",
       loading: "lazy",
+      decoding: "async",
+      src: src,
       onerror: function () { this.replaceWith(thumb(cls)); }
     });
   }
@@ -3024,6 +3063,7 @@
 
     var results = $("#results");
     var status = $("#search-status");
+    var light = lowMemorySearch();
 
     // A new search abandons the previous sweep rather than making it queue
     // behind results nobody is looking at any more.
@@ -3046,8 +3086,8 @@
           // The same gate the search results go through: a link that cannot be
           // embedded is a song that dies on the host screen, so say so here
           // rather than in front of everybody three turns from now.
-          status.textContent = "Checking it can play here…";
-          return KN.embed.check(video.id).then(function (verdict) {
+          if (!light) status.textContent = "Checking it can play here…";
+          return KN.embed.check(video.id, light).then(function (verdict) {
             if (verdict === KN.embed.NO) {
               throw new Error("That video cannot be played in an embed — the owner disallowed it, or it is private or gone.");
             }
@@ -3083,7 +3123,6 @@
     app.searchBusy = true;
     status.textContent = "Searching…";
     results.innerHTML = "";
-    app.lastResults = [];
 
     /* One search is now potentially several. Everything a round needs to know
      * about the rounds before it lives here: what has already been shown, what
@@ -3122,7 +3161,7 @@
         return;
       }
       status.textContent =
-        (run.shown - run.unsure) + " playable" +
+        (light ? run.shown + (run.shown === 1 ? " result" : " results") : (run.shown - run.unsure) + " playable") +
         (run.unsure ? " · " + run.unsure + " unchecked" : "") +
         (run.dropped ? " · " + run.dropped + " cannot be embedded" : "") +
         (run.notKaraoke ? " · " + run.notKaraoke + " not karaoke" : "") +
@@ -3152,22 +3191,22 @@
 
           if (!fresh.length) { nextRound(); return; }
 
-          status.textContent = "Checking which of these can play here…";
+          if (!light) status.textContent = "Checking which of these can play here…";
           var base = (run.round - 1) * 1000;   // later rounds sort after earlier ones
           app.searchSweep = KN.embed.filter(fresh, {
-            limit: SEARCH_CHECK_LIMIT,
+            limit: light ? 12 : SEARCH_CHECK_LIMIT,
+            cacheOnly: light,
+            hideUnknown: !light,
             concurrency: function () {
-              return document.body.classList.contains("tv-performance") && app.role === "host" &&
-                app.state && app.state.now && app.state.player.status !== "paused" ? 1 : KN.embed.POOL_SIZE;
+              return document.body.classList.contains("tv-performance") && app.role === "host" ? 1 : KN.embed.POOL_SIZE;
             },
             onAccept: function (video, rank, verdict) {
               if (stopped()) return;
-              app.lastResults.push(video);
               run.shown++;
               insertResult(video, base + rank, verdict === KN.embed.UNKNOWN);
             },
             onProgress: function (p) {
-              if (stopped()) return;
+              if (light || stopped()) return;
               status.textContent = run.shown
                 ? run.shown + " playable so far · checking " + p.checked + "/" + p.total + "…"
                 : "Checking " + p.checked + "/" + p.total + "…";
@@ -3195,7 +3234,7 @@
       if (stopped()) return;
       /* The extra rounds re-ask in karaoke phrasings, so they only make sense
        * in karaoke mode; a plain search takes the mirror's one page as-is. */
-      if (!run.karaokeOnly || run.shown >= SEARCH_TARGET || run.round >= SEARCH_ROUNDS) { finish(); return; }
+      if (!run.karaokeOnly || run.shown >= (light ? 1 : SEARCH_TARGET) || run.round >= SEARCH_ROUNDS) { finish(); return; }
       status.textContent = "Only " + run.shown + " so far — looking a bit harder…";
       round();
     }
@@ -3925,7 +3964,7 @@
 
   /* Also the ?v= on every asset in index.html and in sw.js SHELL_FILES.
    * tools/version-check.js fails the build if the three drift apart. */
-  var APP_VERSION = "2.10.4";
+  var APP_VERSION = "2.10.6";
   var UPDATE_CHECK_MS = 30 * 60 * 1000;
 
   var swReg = null;
@@ -4144,15 +4183,30 @@
   }
 
   function isTvDevice() {
-    return /smart.?tv|android tv|googletv|hbbtv|tizen|web0s|webos|bravia|viera|roku|wanbo|t2 max|aft[bmst]/i.test(navigator.userAgent) ||
+    return /smart.?tv|android tv|googletv|hbbtv|tizen|web0s|webos|bravia|viera|roku|wanbo|t2 max|projector|xgimi|aft[bmst]/i.test(navigator.userAgent) ||
       /android\s+[4-9](?:\.\d+)?\b/i.test(navigator.userAgent);
+  }
+
+  function lowMemorySearch() {
+    return app.role === "host" && $("#cfg-light-search").checked;
   }
 
   function setupTVPerformance() {
     var key = "kn:tv-performance";
     var saved = null;
     try { saved = localStorage.getItem(key); } catch (e) { /* storage unavailable */ }
-    var tv = isTvDevice();
+    var tv = isTvDevice() || (navigator.deviceMemory > 0 && navigator.deviceMemory <= 2) || document.wasDiscarded === true;
+    // Reduced Android user agents hide the model on many projectors. Default
+    // non-phone Android hosts to light search. Each preference is independent.
+    var light = $("#cfg-light-search");
+    var lightPref = null;
+    try { lightPref = localStorage.getItem("kn:light-search"); } catch (e) { /* private mode */ }
+    light.checked = lightPref === null ? tv ||
+      (/Android/i.test(navigator.userAgent) && !/Mobile/i.test(navigator.userAgent)) : lightPref === "1";
+    light.addEventListener("change", function () {
+      if (app.role === "host") cancelPendingSearch();
+      try { localStorage.setItem("kn:light-search", light.checked ? "1" : "0"); } catch (e) { /* private mode */ }
+    });
     var checkbox = $("#cfg-tv-performance");
     checkbox.checked = saved === null ? tv : saved === "1";
     function apply() { document.body.classList.toggle("tv-performance", checkbox.checked); }
@@ -4702,7 +4756,10 @@
         location.hash = "#/";
         return;
       }
-      if (app.role && app.state && app.state.code === code) return;
+      if (app.role && app.state && app.state.code === code) {
+        if (app.role === "guest" && !guestReady() && app.net && app.net.retryNow) app.net.retryNow();
+        return;
+      }
       if (app.pendingJoin === code) return;   // the name gate is already up for it
       var owner = load(STORE.host);
       if (!app.role && owner && owner.code === code) {
@@ -4717,7 +4774,7 @@
         history.replaceState(null, "", "#/r/" + code);
       }
       var returning = load(STORE.guest);
-      if (restore === true && returning && returning.code === code && loadName()) startGuest(code);
+      if (returning && returning.code === code && loadName()) startGuest(code);
       else enterRoom(code);
       return;
     }

@@ -12,6 +12,23 @@ Versions follow [Semantic Versioning](https://semver.org/): **patch** (2.6.10 â†
 for fixes, **minor** (2.6 â†’ 2.7) for new features, **major** for changes that break
 existing rooms or saved data.
 
+## [2.10.6] - 2027-01-01
+
+### Fixed
+- **Low-memory search** in host **Setup** avoids opening extra YouTube players
+  on projectors and TVs. It uses smaller thumbnails and labels unchecked results.
+  YouTube may skip a song that cannot play in an embedded player.
+- Adding a song keeps existing rows in the queue and fullscreen view.
+- Scanning the QR code again in the same browser can pick up your identity
+  from a hidden tab. Returning from another app requests the current queue
+  while checking the connection.
+- Joining starts sooner on slow networks. Phones can try a second room service
+  after 750 ms and temporarily skip an unresponsive backup.
+- A phone reconnecting after a drop tries the last working service first.
+  **Retry now** becomes available after five seconds or sooner after repeated failures.
+- If the connection service reports too many requests, the app explains the
+  one-minute pause and retries automatically. Current playback continues.
+
 ## [2.10.4] - 2026-12-31
 
 ### Fixed

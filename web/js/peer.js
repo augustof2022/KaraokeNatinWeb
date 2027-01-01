@@ -55,15 +55,17 @@
         credential: "openrelayproject"
       }
     ],
-    iceCandidatePoolSize: 2
+    iceCandidatePoolSize: 0
   };
 
   // Only the expiring connection credentials reach the browser.
   var relayEndpoint = global.KN_TURN_ENDPOINT || "";
   var relayPending = null, relayCached = null, relayCachedAt = 0;
+  var relayLimitedUntil = 0;
   function relayConfig() {
     if (!relayEndpoint) return Promise.resolve(null);
     if (relayCached && Date.now() - relayCachedAt < 300000) return Promise.resolve(relayCached);
+    if (Date.now() < relayLimitedUntil) return Promise.reject(new Error("relay-limited"));
     if (relayPending) return relayPending;
     var controller = typeof global.AbortController === "function" ? new global.AbortController() : null;
     var timer;
@@ -73,6 +75,12 @@
     var request = Promise.resolve().then(function () {
       return global.fetch(relayEndpoint, {mode:"cors",cache:"no-store",credentials:"omit",signal:controller ? controller.signal : undefined});
     }).then(function (response) {
+      // The credential Worker allows ten requests per public IP per minute.
+      // Other failures (including an unreadable response) are not proof of a limit.
+      if (response.status === 429) {
+        relayLimitedUntil = Date.now() + 60000;
+        throw new Error("relay-limited");
+      }
       if (!response.ok) throw new Error("relay-unavailable");
       return response.json();
     }).then(function (data) {
@@ -81,13 +89,17 @@
         var urls = Array.isArray(s.urls) ? s.urls : [s.urls];
         return typeof s.username === "string" && typeof s.credential === "string" && urls.some(function (u) { return typeof u === "string" && /^turns?:/.test(u); });
       })) throw new Error("relay-unavailable");
-      relayCached = {iceServers:servers,iceCandidatePoolSize:2};
+      relayCached = {iceServers:servers,iceCandidatePoolSize:0};
       relayCachedAt = Date.now();
       return relayCached;
     });
     relayPending = Promise.race([request,timeout]).then(function (config) {
       clearTimeout(timer); relayPending = null; return config;
-    }, function () { clearTimeout(timer); relayPending = null; throw new Error("relay-unavailable"); });
+    }, function () {
+      clearTimeout(timer);
+      relayPending = null;
+      throw new Error(Date.now() < relayLimitedUntil ? "relay-limited" : "relay-unavailable");
+    });
     return relayPending;
   }
 
@@ -95,7 +107,13 @@
   var SILENCE_MS = 60000;         // allow background throttling and Wi-Fi handovers
   var PROBE_MS = 10000;           // a returning phone may need time to resume
   var ICE_GRACE_MS = 20000;       // "disconnected" often heals; give it a moment
+  var GUEST_HANDOVER_MS = 4000;   // give a network switch a chance to heal
+  var GUEST_PROBE_MS = 4500;      // two unanswered probes before replacing a silent link
+  var ICE_HEAD_START_MS = 150;   // include an early address, trickle the rest
+  var SECOND_BROKER_MS = 750;    // race only the sockets, never the offers
   var BROKER_TIMEOUT_MS = 12000; // signalling service must answer promptly
+  var BACKUP_TIMEOUT_MS = 5000;  // a backup, when another service has just answered
+  var BROKER_DOWN_MS = 300000;   // leave a service that did not answer alone this long
   var OFFER_TIMEOUT_MS = 20000;  // time to find the host and receive its answer
   var ANSWER_OPEN_MS = 30000;    // mobile/TURN connections need time after SDP
   var SOCKET_STALE_MS = 25000;    // signalling socket idle this long => recycle
@@ -475,7 +493,7 @@
           clearTimeout(timer);
           resolve(ok);
         }
-        probes[n] = function () { finish(true); };
+        probes[n] = finish;
         if (!self.raw({ t: "__ping", n: n })) return finish(false);
         var before = received;
         timer = setTimeout(function () {
@@ -488,9 +506,20 @@
       return probing;
     };
 
-    // One missed probe is not a disconnect. A throttled remote page can still
-    // own an open channel; only rebuild after a full quiet interval.
+    // Give a returning phone two chances over the same channel. Only the
+    // foreground guest can replace it early. The host may have sleeping guests.
     self.recover = function () {
+      if (opts.initiator && !hidden() && self.isOpen()) {
+        var before = received;
+        return self.probe(GUEST_PROBE_MS).then(function (alive) {
+          if (alive || dead || hidden() || !self.isOpen()) return alive;
+          return self.probe(GUEST_PROBE_MS);
+        }).then(function (alive) {
+          if (alive || received > before) return self.isOpen();
+          if (!dead && !hidden() && self.isOpen()) self.destroy("stale");
+          return false;
+        });
+      }
       return self.probe(PROBE_MS).then(function (alive) {
         if (!alive && !dead && !hidden() && Date.now() - lastSeen >= SILENCE_MS) self.destroy("stale");
         return alive;
@@ -515,7 +544,8 @@
           self.recover();
         } else {
           self.raw({ t: "__ping", n: ++pingSeq });
-          if (!hidden() && now - lastSeen > SILENCE_MS) self.recover();
+          var quietLimit = opts.initiator ? HEARTBEAT_MS * 3 : SILENCE_MS;
+          if (!hidden() && now - lastSeen >= quietLimit) self.recover();
         }
         watchdog = setTimeout(tick, HEARTBEAT_MS);
       }
@@ -530,8 +560,16 @@
 
     function checkInterruption() {
       var down = pc.connectionState === "disconnected" || pc.iceConnectionState === "disconnected";
-      if (down && !interrupted) { interrupted = true; self.emit("interrupted"); }
-      else if (!down && interrupted) { interrupted = false; self.emit("restored"); }
+      if (dead || down === interrupted) return;
+      interrupted = down;
+      clearTimeout(iceGrace);
+      if (down) {
+        var fast = opts.initiator && dc && dc.readyState === "open" && !hidden();
+        iceGrace = setTimeout(function () {
+          if (!dead && interrupted) self.destroy("ice-disconnected");
+        }, fast ? GUEST_HANDOVER_MS : ICE_GRACE_MS);
+        self.emit("interrupted");
+      } else self.emit("restored");
     }
 
     pc.onconnectionstatechange = function () {
@@ -542,16 +580,8 @@
     /* "disconnected" is routinely transient — a Wi-Fi handover, a few lost
      * packets — and heals itself. Only a stretch of it is a real loss. */
     pc.oniceconnectionstatechange = function () {
-      var s = pc.iceConnectionState;
-      clearTimeout(iceGrace);
-      if (s === "disconnected") {
-        iceGrace = setTimeout(function () {
-          if (!dead && pc.iceConnectionState === "disconnected") self.destroy("ice-disconnected");
-        }, ICE_GRACE_MS);
-      } else if (s === "failed") {
-        self.destroy("ice-failed");
-      }
-      if (!dead) checkInterruption();
+      if (pc.iceConnectionState === "failed") self.destroy("ice-failed");
+      else checkInterruption();
     };
 
     if (opts.initiator) {
@@ -602,31 +632,19 @@
       pending.splice(0).forEach(self.addCandidate);
     }
 
-    /* Candidates are trickled through the broker as they arrive, but half of
-     * the public brokers drop messages under load — so the description also
-     * carries everything gathered by the time it is sent. Waiting for the full
-     * set is the reliable path; waiting for it *forever* is not, hence the
-     * early exit once we hold something usable. */
+    /* Include the first local address when available. Do not hold the offer
+     * and answer until STUN/TURN finish. Both sides queue early candidates
+     * behind the description and forward later ones as they arrive. */
     function waitForIce() {
-      if (pc.iceGatheringState === "complete") return Promise.resolve();
+      if (pc.iceGatheringState === "complete" || /a=candidate:/.test(pc.localDescription.sdp)) return Promise.resolve();
       return new Promise(function (resolve) {
-        var done = false;
-        var got = 0;
         function finish() {
-          if (done) return;
-          done = true;
-          pc.removeEventListener("icegatheringstatechange", check);
-          pc.removeEventListener("icecandidate", count);
-          clearTimeout(early);
-          clearTimeout(hard);
+          pc.removeEventListener("icecandidate", finish);
+          clearTimeout(timer);
           resolve();
         }
-        function check() { if (pc.iceGatheringState === "complete") finish(); }
-        function count(ev) { if (ev.candidate) got++; }
-        pc.addEventListener("icegatheringstatechange", check);
-        pc.addEventListener("icecandidate", count);
-        var early = setTimeout(function () { if (got > 0) finish(); }, 1200);
-        var hard = setTimeout(finish, 2500);
+        pc.addEventListener("icecandidate", finish);
+        var timer = setTimeout(finish, ICE_HEAD_START_MS);
       });
     }
 
@@ -685,6 +703,9 @@
     self.peerId = id;
     self.token = token;
 
+    // Warm the existing short-lived credential cache while registering.
+    // configureRelay still validates it and reports any outage on a join.
+    if (relayEndpoint) relayConfig().catch(function () {});
     BROKERS.forEach(function (cfg) {
       var b = Broker(cfg, id, token);
       brokers.push(b);
@@ -778,7 +799,7 @@
           .catch(function (e) {
             if (stopped || links[cid] !== link) return;
             console.warn("[kn] answer failed", e);
-            link.destroy(e.message === "relay-unavailable" ? "relay-unavailable" : "answer-failed");
+            link.destroy(e.message === "relay-limited" || e.message === "relay-unavailable" ? e.message : "answer-failed");
           });
       } else if (msg.type === "CANDIDATE") {
         var current = links[cid];
@@ -873,12 +894,16 @@
     var attempt = 0;
     var brokerIndex = 0;
     var lastGood = 0;
+    var down = {};           // broker host -> when it may be tried again
+    var reachable = null;    // host of the last broker that answered
     var stopped = false;
     var unwake = null;
     var claimed = false;
     var releaseIdentity = null;
+    var identityChannel = null;
     var identityTimer = null;
-    var identityRetries = 0;
+    var identityWait = null;
+    var handoffTimer = null;
 
     self.code = normalizeCode(code);
     self.connectionId = connectionId;
@@ -903,6 +928,9 @@
       a.gen = -1;
       clearTimeout(a.timer);
       clearTimeout(a.soft);
+      clearTimeout(a.raceTimer);
+      clearTimeout(a.resend);
+      if (a.alternate) a.alternate.close();
       if (a.link) a.link.destroy("retry");
       if (a.broker) a.broker.close();
     }
@@ -919,6 +947,17 @@
 
     function startAttempt() {
       if (stopped || !claimed) return;
+      if (Date.now() < relayLimitedUntil) {
+        // Focus, Retry and a new room in this tab share the same cooldown.
+        if (!retryTimer) {
+          setState("retrying", "relay-limited");
+          retryTimer = setTimeout(function () {
+            retryTimer = null;
+            startAttempt();
+          }, relayLimitedUntil - Date.now() + Math.random() * 500);
+        }
+        return;
+      }
       clearTimeout(retryTimer);
       retryTimer = null;
       teardown();
@@ -939,32 +978,64 @@
         candidates: [],
         offerSent: false,
         answered: false,
-        startedAt: Date.now()
+        lastSent: 0
       };
       att = a;
       setState("connecting", cfg.host);
       setPhase("broker");
 
-      a.broker = Broker(cfg, function () { return a.myId; }, rid(12));
-      armTimeout(a, BROKER_TIMEOUT_MS, "broker-unavailable");
+      if (relayEndpoint) relayConfig().catch(function () {});
+      a.broker = connectBroker(a, brokerIndex);
+      armTimeout(a, reachable && reachable !== cfg.host ? BACKUP_TIMEOUT_MS : BROKER_TIMEOUT_MS, "broker-unavailable");
 
-      a.broker.on("open", function () {
-        if (a.gen !== gen) return;
+      // An unreachable first service must not cost its entire timeout. Start
+      // one other socket after a short head start, respecting the cooldown.
+      var other = (brokerIndex + 1) % BROKERS.length;
+      if (BROKERS.length > 1 && !(down[BROKERS[other].host] > Date.now())) {
+        a.raceTimer = setTimeout(function () {
+          if (att === a && !a.link) a.alternate = connectBroker(a, other);
+        }, SECOND_BROKER_MS);
+      }
+    }
+
+    function connectBroker(a, index) {
+      var cfg = BROKERS[index];
+      var broker = Broker(cfg, function () { return a.myId; }, rid(12));
+      broker.on("open", function () {
+        if (att !== a || (a.link && broker !== a.broker)) return;
+        clearTimeout(a.raceTimer);
+        if (a.alternate) {
+          if (broker === a.alternate) {
+            // Losing a race alone does not prove the service is down. Only
+            // park a secondary service when the known one is answering.
+            if (reachable === cfg.host) down[a.cfg.host] = Date.now() + BROKER_DOWN_MS;
+            a.broker.close();
+          } else a.alternate.close();
+          a.alternate = null;
+        }
+        a.broker = broker;
+        a.cfg = cfg;
+        brokerIndex = index;
+        reachable = cfg.host;
+        delete down[cfg.host];
+        if (a.answered || a.connected) return;
         setPhase("host");
         // The socket can open more than once — it reconnects underneath us.
         // A second OPEN must not build a second link; re-asking with the offer
         // we already have is both cheaper and correct.
-        if (!a.link) buildLink(a);
-        else if (!a.link.isOpen() && a.offer && !a.answered) sendOffer(a);
+        if (!a.link) {
+          armTimeout(a);
+          buildLink(a);
+        } else if (!a.link.isOpen() && a.offer && !a.answering) sendOffer(a);
       });
 
-      a.broker.on("id-taken", function () {
-        if (a.gen !== gen) return;
+      broker.on("id-taken", function () {
+        if (att !== a || broker !== a.broker) return;
         a.myId = "knc-" + rid(10);   // ours to choose; just pick another
       });
 
-      a.broker.on("message", function (msg) {
-        if (a.gen !== gen) return;
+      broker.on("message", function (msg) {
+        if (att !== a || broker !== a.broker) return;
         var p = msg.payload || {};
         var wire = readWireId(p);
         if (wire.connectionId && wire.connectionId !== connectionId) return;
@@ -973,7 +1044,11 @@
         if (msg.type === "ANSWER" && a.link) {
           // A duplicate answer to a re-offer would land on a settled peer
           // connection and throw; only the one we are still waiting for counts.
-          if (a.link.signalingState() !== "have-local-offer") return;
+          if (a.answered || a.answering || a.link.signalingState() !== "have-local-offer") return;
+          a.answering = true;
+          clearTimeout(a.soft);
+          clearTimeout(a.resend);
+          a.candidates.length = 0;
           a.link.acceptAnswer(p.sdp).then(
             function () {
               if (att !== a) return;
@@ -992,6 +1067,7 @@
           softRetry(a);
         }
       });
+      return broker;
     }
 
     function buildLink(a) {
@@ -1001,7 +1077,11 @@
         connectionId: connectionId,
         remote: target,
         onCandidate: function (c) {
-          if (!a.offerSent) { a.candidates.push(c); return; }
+          // A re-sent offer may be the first one to reach a waking host.
+          // Keep late TURN addresses with it until the answer arrives.
+          if (att !== a) return;
+          if (!a.answering && !a.connected) a.candidates.push(c);
+          if (!a.offerSent) return;
           a.broker.send("CANDIDATE", target, { candidate: c, connectionId: wireId(connectionId, a.myId), type: "data" });
         }
       });
@@ -1011,6 +1091,8 @@
         if (a.gen !== gen) return;
         clearTimeout(a.timer);
         clearTimeout(a.soft);
+        clearTimeout(a.resend);
+        a.candidates.length = 0;
         a.connected = true;
         attempt = 0;
         lastGood = brokerIndex;
@@ -1047,12 +1129,14 @@
           setPhase("host");
           sendOffer(a);
         })
-        .catch(function (e) { if (a.gen === gen) fail(e.message === "relay-unavailable" ? "relay-unavailable" : "offer-failed"); });
+        .catch(function (e) {
+          if (a.gen === gen) fail(e.message === "relay-limited" || e.message === "relay-unavailable" ? e.message : "offer-failed");
+        });
     }
 
     function sendOffer(a) {
-      if (!a.offer || !a.broker) return;
-      a.broker.send("OFFER", target, {
+      if (att !== a || !a.offer || a.connected || a.answering || !a.broker.isOpen()) return;
+      var sent = a.broker.send("OFFER", target, {
         sdp: a.offer,
         connectionId: wireId(connectionId, a.myId),
         type: "data",
@@ -1061,34 +1145,64 @@
         serialization: "json",
         browser: "kn"
       });
+      if (!sent) return;
+      if (!a.offerSent) {
+        // A dropped offer need not cost the full timeout. Reuse the same
+        // negotiation and deadline so retries never create a second peer.
+        armTimeout(a);
+        a.resend = setTimeout(function () {
+          if (!a.soft && !a.reoffers && Date.now() - a.lastSent >= 1500) sendOffer(a);
+        }, 2000);
+      }
       a.offerSent = true;
-      a.candidates.splice(0).forEach(function (c) {
+      a.lastSent = Date.now();
+      a.candidates.forEach(function (c) {
         a.broker.send("CANDIDATE", target, {candidate:c, connectionId:wireId(connectionId, a.myId), type:"data"});
       });
-      armTimeout(a);
     }
 
     /** The host is not on this broker *yet*. Ask again before giving up on it. */
     function softRetry(a) {
-      if (a.gen !== gen || a.connected) return;
+      // A missing host can generate EXPIRE for every trickled candidate.
+      // Count only one response per offer and ignore any after the answer.
+      if (a.gen !== gen || a.connected || a.answering || a.soft) return;
       if (!a.offer || a.reoffers >= SOFT_REOFFERS || !a.broker.isOpen()) {
         fail("no-host");
         return;
       }
       a.reoffers++;
       setState("waiting", a.cfg.host);
-      clearTimeout(a.soft);
       a.soft = setTimeout(function () {
-        if (a.gen !== gen || a.connected) return;
+        if (a.gen !== gen || a.connected || a.answering) return;
+        a.soft = null;
         if (a.link && a.link.isOpen()) return;
         sendOffer(a);
-      }, 900 * a.reoffers + Math.random() * 300);
+      }, 400 * a.reoffers + Math.random() * 200);
+    }
+
+    /* Move on to the next broker, passing over one that recently did not
+     * answer: with a dead backup, every second attempt was spent waiting for
+     * it. If that rules out all of them, they all get another chance. */
+    function nextBroker(why) {
+      var now = Date.now();
+      if (why === "broker-unavailable") down[BROKERS[brokerIndex % BROKERS.length].host] = now + BROKER_DOWN_MS;
+      for (var i = 1; i <= BROKERS.length; i++) {
+        var next = (brokerIndex + i) % BROKERS.length;
+        if (!(down[BROKERS[next].host] > now)) { brokerIndex = next; return; }
+      }
+      down = {};
+      brokerIndex = (brokerIndex + 1) % BROKERS.length;
     }
 
     function fail(why, immediateMs) {
       if (stopped) return;
+      var wasConnected = att && att.connected;
       teardown();
-      brokerIndex++;
+      if (Date.now() < relayLimitedUntil) { startAttempt(); return; }
+      // The last broker just worked. Try it first on a data-channel loss,
+      // rotating only if a subsequent negotiation fails.
+      if (wasConnected) brokerIndex = lastGood;
+      else nextBroker(why);
       attempt++;
 
       var wait;
@@ -1102,7 +1216,7 @@
         // And while the tab is on screen, someone is watching this happen.
         if (!hidden()) wait = Math.min(wait, 6000);
       }
-      wait += Math.random() * 400;
+      wait += Math.random() * (wasConnected ? 150 : 400);
 
       setState("retrying", why);
       clearTimeout(retryTimer);
@@ -1123,10 +1237,16 @@
       if (a && a.link && a.link.isOpen()) {
         // A sleeping browser may still report an open channel. Block room
         // actions until the wake probe and the host snapshot both complete.
-        self.emit("checking", reason);
+        if (a.recovering) return;
+        a.recovering = true;
         if (a.broker) a.broker.check();
         var l = a.link;
-        l.recover().then(function (alive) {
+        // On the ordered channel the pong will precede the requested state.
+        // Sending both now saves a round trip when switching back to a tab.
+        var recovery = l.recover();
+        self.emit("checking", reason);
+        recovery.then(function (alive) {
+          a.recovering = false;
           if (stopped || att !== a || a.link !== l) return;
           if (alive) { self.emit("wake", reason); return; }
         });
@@ -1155,7 +1275,11 @@
       if (stopped) return;
       if (self.isOpen()) { onWake("retry"); return; }
       // Repeated taps must not tear down a mobile relay still negotiating.
-      if (att && Date.now() < att.deadline) { if (att.broker) att.broker.check(); return; }
+      if (att && Date.now() < att.deadline) {
+        att.broker.check();
+        if (!att.soft && Date.now() - att.lastSent >= 1000) sendOffer(att);
+        return;
+      }
       attempt = 0;
       brokerIndex = lastGood;
       startAttempt();
@@ -1166,10 +1290,12 @@
       stopped = true;
       gen++;
       clearTimeout(retryTimer);
-      clearTimeout(identityTimer);
+      if (identityWait) identityWait.abort();
+      clearIdentityWait();
       retryTimer = null;
       teardown();
       if (unwake) { unwake(); unwake = null; }
+      if (identityChannel) { identityChannel.close(); identityChannel = null; }
       if (releaseIdentity) { releaseIdentity(); releaseIdentity = null; }
       setState("stopped");
     };
@@ -1178,41 +1304,75 @@
       Object.keys(handlers).forEach(function (k) { self.on(k, handlers[k]); });
     }
 
+    function clearIdentityWait() {
+      clearTimeout(identityTimer);
+      clearInterval(handoffTimer);
+      identityWait = null;
+    }
+
+    // A QR scan often opens a new tab over a suspended one. Only a hidden
+    // owner may volunteer its identity. Verify that a tab is still waiting
+    // for this lock, even if the message sat frozen for several minutes.
+    function listenForHandoff(locks, key) {
+      if (!global.BroadcastChannel || !locks.query) return;
+      try {
+        identityChannel = new global.BroadcastChannel(key);
+        identityChannel.onmessage = function (event) {
+          if (event.data !== "resume" || !claimed || stopped || !hidden()) return;
+          locks.query().then(function (state) {
+            if (stopped || !hidden() || !state.pending.some(function (l) { return l.name === key; })) return;
+            self.stop();
+            self.emit("handoff");
+          }).catch(function () { /* Keep ownership if the query is denied. */ });
+        };
+      } catch (e) { /* WebViews may disable cross-tab messaging. */ }
+    }
+
     function claimIdentity() {
       if (stopped) return;
       var locks = global.navigator && global.navigator.locks;
       if (!locks) { claimed = true; startAttempt(); return; }
-      // A second tab must not reuse the first tab's saved identity: their
-      // offers would continually replace one another on the host. Web Locks
-      // are released by the browser when a document is discarded or closed.
-      locks.request("kn:guest:" + self.code + ":" + connectionId, { ifAvailable: true }, function (lock) {
-        if (stopped) return;
-        if (!lock) {
-          // The old document's lock can outlive its unload event briefly.
-          // Let a real reload reclaim it before treating this as a second tab.
-          if (identityRetries++ < 2) {
-            identityTimer = setTimeout(claimIdentity, 250);
-            return;
-          }
-          connectionId = "kn_" + rid(24);
-          self.connectionId = connectionId;
-          identityRetries = 0;
-          return claimIdentity();
+      var key = "kn:guest:" + self.code + ":" + connectionId;
+      listenForHandoff(locks, key);
+      // Queue once. A reload or a hidden tab releasing the lock wakes this
+      // request immediately. Visible or frozen owners keep their identities.
+      var resume = identityChannel && opts.resume && opts.connectionId === connectionId;
+      var options = { ifAvailable: true };
+      if (global.AbortController) {
+        identityWait = new global.AbortController();
+        options = { signal: identityWait.signal };
+        identityTimer = setTimeout(function () { if (identityWait) identityWait.abort(); }, resume ? 1500 : 500);
+        if (resume) {
+          // Retry the invitation in case the owner was still starting up.
+          handoffTimer = setInterval(function () {
+            if (identityWait && !hidden()) identityChannel.postMessage("resume");
+          }, 150);
         }
+      }
+      locks.request(key, options, function (lock) {
+        if (stopped) return;
+        clearIdentityWait();
+        if (!lock) { newIdentity(); return; }
         return new Promise(function (resolve) {
           releaseIdentity = resolve;
           claimed = true;
           startAttempt();
         });
-      }).catch(function () {
+      }).catch(function (error) {
         if (stopped || claimed) return;
-        // If locks are denied, a fresh identity avoids colliding with another
-        // tab. Ordinary reloads retain identity where Web Locks are supported.
-        connectionId = "kn_" + rid(24);
-        self.connectionId = connectionId;
-        claimed = true;
-        startAttempt();
+        clearIdentityWait();
+        newIdentity(error.name !== "AbortError");
       });
+    }
+
+    function newIdentity(locksDenied) {
+      if (identityChannel) { identityChannel.close(); identityChannel = null; }
+      connectionId = "kn_" + rid(24);
+      self.connectionId = connectionId;
+      // A second visible tab must not replace the original guest. When
+      // locks are denied, use a fresh identity without requesting one again.
+      if (locksDenied) { claimed = true; startAttempt(); }
+      else claimIdentity();
     }
 
     claimIdentity();
