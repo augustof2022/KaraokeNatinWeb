@@ -902,7 +902,8 @@
     var releaseIdentity = null;
     var identityChannel = null;
     var identityTimer = null;
-    var identityRetries = 0;
+    var identityWait = null;
+    var handoffTimer = null;
 
     self.code = normalizeCode(code);
     self.connectionId = connectionId;
@@ -1289,7 +1290,8 @@
       stopped = true;
       gen++;
       clearTimeout(retryTimer);
-      clearTimeout(identityTimer);
+      if (identityWait) identityWait.abort();
+      clearIdentityWait();
       retryTimer = null;
       teardown();
       if (unwake) { unwake(); unwake = null; }
@@ -1302,24 +1304,26 @@
       Object.keys(handlers).forEach(function (k) { self.on(k, handlers[k]); });
     }
 
+    function clearIdentityWait() {
+      clearTimeout(identityTimer);
+      clearInterval(handoffTimer);
+      identityWait = null;
+    }
+
     // A QR scan often opens a new tab over a suspended one. Only a hidden
-    // owner may volunteer its identity, and the Web Lock still decides who
-    // can connect. Ignore late messages after the other tab has moved on.
-    function handoffChannel(key, request) {
-      if (!global.BroadcastChannel) return;
+    // owner may volunteer its identity. Verify that a tab is still waiting
+    // for this lock, even if the message sat frozen for several minutes.
+    function listenForHandoff(locks, key) {
+      if (!global.BroadcastChannel || !locks.query) return;
       try {
-        var ch = new global.BroadcastChannel(key);
-        if (request) {
-          ch.postMessage({ resume: Date.now() });
-          ch.close();
-          return;
-        }
-        identityChannel = ch;
-        ch.onmessage = function (event) {
-          var time = event.data && event.data.resume;
-          if (stopped || !hidden() || typeof time !== "number" || Math.abs(Date.now() - time) > 450) return;
-          self.stop();
-          self.emit("handoff");
+        identityChannel = new global.BroadcastChannel(key);
+        identityChannel.onmessage = function (event) {
+          if (event.data !== "resume" || !claimed || stopped || !hidden()) return;
+          locks.query().then(function (state) {
+            if (stopped || !hidden() || !state.pending.some(function (l) { return l.name === key; })) return;
+            self.stop();
+            self.emit("handoff");
+          }).catch(function () { /* Keep ownership if the query is denied. */ });
         };
       } catch (e) { /* WebViews may disable cross-tab messaging. */ }
     }
@@ -1328,40 +1332,47 @@
       if (stopped) return;
       var locks = global.navigator && global.navigator.locks;
       if (!locks) { claimed = true; startAttempt(); return; }
-      // A second tab must not reuse the first tab's saved identity: their
-      // offers would continually replace one another on the host. Web Locks
-      // are released by the browser when a document is discarded or closed.
       var key = "kn:guest:" + self.code + ":" + connectionId;
-      locks.request(key, { ifAvailable: true }, function (lock) {
-        if (stopped) return;
-        if (!lock) {
-          if (!identityRetries && opts.resume && !hidden()) handoffChannel(key, true);
-          // The old document's lock can outlive its unload event briefly.
-          // Let a real reload reclaim it before treating this as a second tab.
-          if (identityRetries++ < 2) {
-            identityTimer = setTimeout(claimIdentity, 250);
-            return;
-          }
-          connectionId = "kn_" + rid(24);
-          self.connectionId = connectionId;
-          identityRetries = 0;
-          return claimIdentity();
+      listenForHandoff(locks, key);
+      // Queue once. A reload or a hidden tab releasing the lock wakes this
+      // request immediately. Visible or frozen owners keep their identities.
+      var resume = identityChannel && opts.resume && opts.connectionId === connectionId;
+      var options = { ifAvailable: true };
+      if (global.AbortController) {
+        identityWait = new global.AbortController();
+        options = { signal: identityWait.signal };
+        identityTimer = setTimeout(function () { if (identityWait) identityWait.abort(); }, resume ? 1500 : 500);
+        if (resume) {
+          // Retry the invitation in case the owner was still starting up.
+          handoffTimer = setInterval(function () {
+            if (identityWait && !hidden()) identityChannel.postMessage("resume");
+          }, 150);
         }
+      }
+      locks.request(key, options, function (lock) {
+        if (stopped) return;
+        clearIdentityWait();
+        if (!lock) { newIdentity(); return; }
         return new Promise(function (resolve) {
           releaseIdentity = resolve;
-          handoffChannel(key, false);
           claimed = true;
           startAttempt();
         });
-      }).catch(function () {
+      }).catch(function (error) {
         if (stopped || claimed) return;
-        // If locks are denied, a fresh identity avoids colliding with another
-        // tab. Ordinary reloads retain identity where Web Locks are supported.
-        connectionId = "kn_" + rid(24);
-        self.connectionId = connectionId;
-        claimed = true;
-        startAttempt();
+        clearIdentityWait();
+        newIdentity(error.name !== "AbortError");
       });
+    }
+
+    function newIdentity(locksDenied) {
+      if (identityChannel) { identityChannel.close(); identityChannel = null; }
+      connectionId = "kn_" + rid(24);
+      self.connectionId = connectionId;
+      // A second visible tab must not replace the original guest. When
+      // locks are denied, use a fresh identity without requesting one again.
+      if (locksDenied) { claimed = true; startAttempt(); }
+      else claimIdentity();
     }
 
     claimIdentity();

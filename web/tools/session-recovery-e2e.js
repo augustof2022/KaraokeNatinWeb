@@ -107,6 +107,7 @@ async function main() {
     await first.goto(base);
     assert.equal(await first.evaluate(() => !!navigator.locks), true);
     const firstId = await first.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable:true, value:false });
       window.transport = window.KN.net.join("ABC234");
       return window.transport.connectionId;
     });
@@ -122,9 +123,12 @@ async function main() {
     await second.waitForFunction((id) => navigator.locks.query().then((s) => s.held.some((l) => l.name.endsWith(id))), firstId);
     assert.equal(await second.evaluate(() => window.returned.connectionId), firstId);
     console.log("  ok   closing a tab releases its identity for restoration");
-    await second.evaluate((id) => {
+    await second.evaluate(() => {
       window.returned.stop();
       window.transport.stop();
+    });
+    await second.waitForFunction(() => navigator.locks.query().then((s) => !s.held.some((l) => l.name.startsWith("kn:guest:"))));
+    await second.evaluate((id) => {
       localStorage.setItem("kn:guest", JSON.stringify({code:"ABC234", at:Date.now(), connectionId:id}));
       localStorage.setItem("kn:name", "Returning Singer");
       location.hash = "#/r/ABC234";
@@ -133,10 +137,21 @@ async function main() {
       navigator.locks.query().then((s) => s.held.some((l) => l.name.endsWith(id))), firstId);
     await second.evaluate(() => Object.defineProperty(document, "hidden", { configurable:true, value:true }));
     const scan = await lockContext.newPage();
+    await scan.addInitScript(() => {
+      Object.defineProperty(document, "hidden", { configurable:true, value:false });
+      // A tab can miss an invitation while it is starting up or sleeping.
+      const post = BroadcastChannel.prototype.postMessage;
+      window.invitations = 0;
+      BroadcastChannel.prototype.postMessage = function (data) {
+        if (data === "resume" && ++window.invitations === 1) return;
+        return post.call(this, data);
+      };
+    });
     await scan.goto(base + "#/r/ABC234");
-    await second.waitForFunction(() => window.KN.app.role === null, null, {timeout:3000});
-    await scan.waitForFunction((id) => navigator.locks.query().then((s) =>
-      s.held.some((l) => l.name.endsWith(id))), firstId, {timeout:3000});
+    await second.waitForFunction(() => window.KN.app.role === null, null, {polling:50, timeout:5000});
+    await scan.waitForFunction((id) => window.KN.app.net && navigator.locks.query().then((s) =>
+      s.held.some((l) => l.name.endsWith(id))), firstId, {timeout:5000});
+    assert.ok(await scan.evaluate(() => window.invitations >= 2));
     assert.equal(await scan.evaluate(() => window.KN.app.net.connectionId), firstId);
     assert.equal(await scan.locator("#name-gate").isVisible(), false);
     assert.equal(await second.locator("#resume-btn").isVisible(), true);
