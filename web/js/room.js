@@ -20,6 +20,7 @@
     HELLO: "HELLO",           // { name }
     NAME: "NAME",             // { name }
     ADD: "ADD",               // { video }
+    UNDO_REMOVE: "UNDO_REMOVE",
     REMOVE: "REMOVE",         // { sid }
     MOVE: "MOVE",             // { sid, dir: up|down|top|bottom }
     PLAY_NOW: "PLAY_NOW",     // { sid }
@@ -50,6 +51,7 @@
 
   // host -> guest
   var MSG = {
+    REMOVED: "REMOVED",
     WELCOME: "WELCOME",       // { clientId, code }
     STATE: "STATE",           // { rev, state, you } — you: the recipient's client id
     NOTICE: "NOTICE",         // { text, kind }
@@ -163,6 +165,10 @@
     switch (cmd.type) {
       case CMD.ADD: {
         if (!cmd.video || !cmd.video.id) return { changed: false };
+        if (cmd.unique && ((state.now && state.now.id === cmd.video.id) ||
+            state.queue.some(function (song) { return song.id === cmd.video.id; }))) {
+          return {changed:false,notice:"Already playing or in the queue."};
+        }
         if (state.queue.length >= QUEUE_LIMIT) {
           return { changed: false, notice: "The queue is full." };
         }
@@ -311,6 +317,8 @@
        * know the score was its own. Names collide, and two Jos on one
        * leaderboard should not become one row in anybody's statistics. */
       by: (song && song.addedById) || null,
+      videoId: song && song.id,
+      author: song && song.author,
       title: (song && song.title) || "",
       seconds: (song && song.duration) || 0,
       game: (song && song.viaGame) || null,

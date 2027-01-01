@@ -247,10 +247,31 @@ Search does not go through the room: each phone asks the public mirrors
 directly, so a search that comes back empty says nothing about the room's
 connection.
 
+### Browsing and queue controls
+
+Choose **Show more** to browse additional matches. The app uses remaining
+matches first, then requests another page from a public mirror. It skips
+duplicate video IDs and remembers three first pages for five minutes in
+memory. Availability depends on the mirror. Each search is limited to
+eight pages and twelve requests to the search adapter.
+
+Phones and tablets display up to 15 songs per page and larger windows up
+to 20. At most two pages stay on screen. TVs, hosts in TV performance mode
+and low-memory devices use **Previous** and **Next** with one page of up
+to 12 results. Queue positions update through existing room messages.
+Guests can remove their own requests. Hosts and co-hosts can remove any
+queued song. **Undo** is available for six seconds after removal.
+
+With an empty search, the app suggests topics, channels and up to six
+songs using the current queue, local singing history, saved tracks and
+recent matches. Artist and genre clues come from titles. Suggestions
+require no background searches or player checks. **Clear** under Recent
+searches clears the in-memory list and recent suggestions from searches.
+
 ### Checking whether songs can play
 
 In **Low-memory search**, the host opens no extra YouTube frames. It checks
-the saved verdicts for the first 12 candidates, hides known failures and
+the saved verdicts for each page, hides known failures and
 marks unknown results **unchecked**. Pasted links also use the cache.
 Playback may skip a blocked song. Turn this setting off for the regular
 checks below. Guest phones continue to check their own searches.
@@ -314,7 +335,9 @@ results can end with four on screen, and four is a dead end rather than a choice
 same song is asked for again in different words — "… karaoke version with lyrics", "…
 videoke minus one" — and the answers are merged. Different words, not the same words
 twice: a mirror is deterministic, so re-running one query is a guaranteed way to get the
-identical page back. It stops at ten results or three rounds, whichever comes first.
+identical page back. The first page tries up to three rounds if fewer than ten results survive.
+Regular searches check up to 24 candidates per page. Low-memory mode stops
+as soon as it has a batch of results.
 
 Queries are quietly biased toward karaoke tracks: `anak` goes to the mirror as `anak karaoke`,
 because this is a karaoke app and the official music video is almost never what you want. The
@@ -612,7 +635,8 @@ from the Invite tab inside a room, where it may be edited but not emptied.
 | `css/app.css` | One stylesheet, mobile-first |
 | `js/peer.js` | Broker protocol, WebRTC links, host/guest roles |
 | `js/room.js` | Room state and the rules for changing it |
-| `js/search.js` | Piped → Invidious fallback, link parsing |
+| `js/search.js` | Piped and Invidious paging, caching and link parsing |
+| `js/discovery.js` | Local song, topic and channel suggestions |
 | `js/player.js` | YouTube IFrame API wrapper (the host plays; everyone probes) |
 | `js/embed.js` | Vets search results against a real embed — only playable ones show |
 | `js/qr.js` | QR encoder, written from scratch (byte mode, v1–25, ECC L/M) |

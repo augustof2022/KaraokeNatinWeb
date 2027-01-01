@@ -22,10 +22,10 @@
  */
 "use strict";
 
-var VERSION = "kn-v18";
+var VERSION = "kn-v19";
 
 /* Matches APP_VERSION in js/app.js and the ?v= in index.html. */
-var ASSET_V = "2.11.0";
+var ASSET_V = "2.12.0";
 var SHELL = VERSION + "-shell";
 
 var SHELL_FILES = [
@@ -54,6 +54,7 @@ var SHELL_FILES = [
     "./js/cloud.js",
     "./js/peer.js",
     "./js/search.js",
+    "./js/discovery.js",
     "./js/library.js",
     "./js/room.js",
     "./js/player.js",

@@ -127,6 +127,8 @@
     var open = current();
     var row = {
       at: Date.now(),
+      id: entry.videoId || "",
+      author: String(entry.author || "").slice(0,80),
       title: String(entry.title || "").slice(0, 120),
       score: Number(entry.score) || 0,
       ms: Math.max(0, Math.round(Number(entry.seconds) || 0) * 1000),

@@ -65,8 +65,11 @@
     return live;
   }
 
-  function getJSON(url) {
+  function getJSON(url, signal) {
+    if (signal && signal.aborted) return Promise.reject(new Error("Search cancelled"));
     var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    function abort() { if (ctrl) ctrl.abort(); }
+    if (signal) signal.addEventListener("abort", abort);
     var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, TIMEOUT_MS);
     return fetch(url, {
       signal: ctrl ? ctrl.signal : undefined,
@@ -78,14 +81,14 @@
         if (!r.ok) throw new Error("HTTP " + r.status);
         return r.json();
       })
-      .finally(function () { clearTimeout(timer); });
+      .finally(function () { clearTimeout(timer); if (signal) signal.removeEventListener("abort", abort); });
   }
 
   /**
    * Run `attempt(base)` over `bases`, FANOUT at a time, and resolve with the
    * first non-empty result. Rejects only when every host has been tried.
    */
-  function hedge(bases, attempt) {
+  function hedge(bases, attempt, signal) {
     return new Promise(function (resolve, reject) {
       var i = 0;
       var inflight = 0;
@@ -94,6 +97,7 @@
 
       function pump() {
         if (done) return;
+        if (signal && signal.aborted) { done = true; reject(new Error("Search cancelled")); return; }
         while (inflight < FANOUT && i < bases.length) {
           var base = bases[i++];
           inflight++;
@@ -109,7 +113,7 @@
               function () {
                 inflight--;
                 errors++;
-                deadThisSession[b] = true;
+                if (!done && !(signal && signal.aborted)) deadThisSession[b] = true;
                 if (!done) pump();
               }
             );
@@ -291,44 +295,68 @@
     return fn(String(raw || "").trim());
   }
 
-  /**
-   * Search both tiers. `opts.karaokeOnly === false` sends the query unbiased.
-   * Resolves with { results, source } or rejects with an
-   * Error whose message is safe to show the user.
-   */
+  // Only keep a few first pages, in memory, for quick repeat searches.
+  // Continuations are tied to their provider and its exact query.
+  var recent = [];
   function search(query, attempt, opts) {
+    opts = opts || {};
     var raw = String(query || "").trim();
-    if (!raw) return Promise.resolve({ results: [], source: null });
-    // A room set to "all of YouTube" asks for exactly what was typed.
-    var karaoke = !(opts && opts.karaokeOnly === false);
-    var q = karaoke ? variantQuery(raw, attempt || 0) : raw;
+    if (!raw) return Promise.resolve({results:[], source:null});
+    var q = opts.karaokeOnly === false ? raw : variantQuery(raw, attempt || 0);
+    var signal = opts.signal;
+    var cached = recent.find(function (item) { return item.q === q && Date.now() - item.at < 300000; });
 
-    return hedge(ordered(PIPED, "piped"), function (base) {
-      return getJSON(base + "/search?q=" + encodeURIComponent(q) + "&filter=videos").then(function (data) {
-        var r = fromPiped(data && data.items);
-        return r.length ? r : null;
+    function piped(base, cursor) {
+      var path = cursor ? "/nextpage/search" : "/search";
+      var url = base + path + "?q=" + encodeURIComponent(q) + "&filter=videos";
+      if (cursor) url += "&nextpage=" + encodeURIComponent(cursor);
+      return getJSON(url, signal).then(function (data) {
+        var items = fromPiped(data && data.items);
+        if (!items.length) return null;
+        var next = data.nextpage || data.nextPage;
+        return {
+          results: items.slice(0, 80), source: "Piped · " + hostOf(base),
+          provider: "piped", base: base, cursor: next === cursor ? null : next
+        };
       });
-    })
-      .then(function (hit) {
-        remember("piped", hit.base);
-        return { results: hit.value, source: "Piped · " + hostOf(hit.base) };
-      })
-      .catch(function () {
-        return hedge(ordered(INVIDIOUS, "invidious"), function (base) {
-          return getJSON(base + "/api/v1/search?q=" + encodeURIComponent(q) + "&type=video").then(function (data) {
-            var r = fromInvidious(data);
-            return r.length ? r : null;
-          });
-        }).then(function (hit) {
-          remember("invidious", hit.base);
-          return { results: hit.value, source: "Invidious · " + hostOf(hit.base) };
+    }
+    function continuation(page) {
+      if (page.provider === "piped") {
+        var next = page.cursor, base = page.base;
+        if (!next || typeof next !== "string") return alternate();
+        return piped(base, next).then(function (page) { return page || alternate(); }, alternate);
+      }
+      return invidious(page.base, page.number + 1);
+    }
+    function wrap(page) {
+      if (!page) return null;
+      return {results:page.results,source:page.source,more:function () { return continuation(page).then(wrap); }};
+    }
+    function invidious(base, number) {
+      return getJSON(base + "/api/v1/search?q=" + encodeURIComponent(q) + "&type=video&page=" + number, signal)
+        .then(function (data) {
+          var items = fromInvidious(data);
+          if (!items.length) return null;
+          return {
+            results: items.slice(0,80), source: "Invidious · " + hostOf(base),
+            provider:"invidious", base:base, number:number
+          };
         });
-      })
-      .catch(function () {
-        throw new Error(
-          "Search is unavailable right now — every public Piped and Invidious mirror we know refused. " +
-          "You can still paste a YouTube link."
-        );
+    }
+    function alternate() {
+      return hedge(ordered(INVIDIOUS, "invidious"), function (base) {
+        return invidious(base, 1);
+      }, signal).then(function (hit) { remember("invidious",hit.base); return hit.value; });
+    }
+    if (cached) return Promise.resolve(wrap(cached.page));
+    return hedge(ordered(PIPED,"piped"),function (base) { return piped(base); }, signal)
+      .then(function (hit) { remember("piped",hit.base); return hit.value; }, alternate)
+      .then(function (page) {
+        recent.unshift({q:q,at:Date.now(),page:page});
+        recent.length = Math.min(3,recent.length);
+        return wrap(page);
+      }).catch(function () {
+        throw new Error("Search is unavailable right now. Try again or paste a YouTube link.");
       });
   }
 
@@ -341,32 +369,32 @@
    * if every lookup fails we still return a playable entry, and the player
    * fills in the real title and duration once it loads.
    */
-  function resolve(input) {
+  function resolve(input,signal) {
     var id = parseVideoId(input);
     if (!id) return Promise.reject(new Error("That does not look like a YouTube link."));
 
     var fallback = { id: id, title: "YouTube video", author: "", duration: 0, thumb: thumbFor(id) };
 
     // oembed is YouTube's own, CORS-open, and needs no mirror.
-    return getJSON("https://www.youtube.com/oembed?format=json&url=" + encodeURIComponent("https://youtu.be/" + id))
+    return getJSON("https://www.youtube.com/oembed?format=json&url=" + encodeURIComponent("https://youtu.be/" + id),signal)
       .then(function (d) {
         return { id: id, title: clean(d.title), author: clean(d.author_name), duration: 0, thumb: thumbFor(id) };
       })
       .catch(function () {
         return hedge(ordered(PIPED, "piped"), function (base) {
-          return getJSON(base + "/streams/" + id).then(function (d) {
+          return getJSON(base + "/streams/" + id, signal).then(function (d) {
             if (!d || !d.title) return null;
             return { id: id, title: clean(d.title), author: clean(d.uploader), duration: d.duration || 0, thumb: thumbFor(id) };
           });
-        }).then(function (hit) { return hit.value; });
+        },signal).then(function (hit) { return hit.value; });
       })
       .catch(function () {
         return hedge(ordered(INVIDIOUS, "invidious"), function (base) {
-          return getJSON(base + "/api/v1/videos/" + id).then(function (d) {
+          return getJSON(base + "/api/v1/videos/" + id, signal).then(function (d) {
             if (!d || !d.title) return null;
             return { id: id, title: clean(d.title), author: clean(d.author), duration: d.lengthSeconds || 0, thumb: thumbFor(id) };
           });
-        }).then(function (hit) { return hit.value; });
+        },signal).then(function (hit) { return hit.value; });
       })
       .catch(function () { return fallback; });
   }

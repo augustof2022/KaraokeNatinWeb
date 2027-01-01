@@ -12,6 +12,17 @@ Versions follow [Semantic Versioning](https://semver.org/): **patch** (2.6.10 �
 for fixes, **minor** (2.6 → 2.7) for new features, **major** for changes that break
 existing rooms or saved data.
 
+## [2.12.0] - 2027-01-01
+
+### Added
+- Search shows what’s playing, who requested a song and its queue position.
+  Remove your own request from search and use Undo if you change your mind.
+  Hosts and co-hosts can remove anyone’s requests.
+- Choose Show more for additional matches. TVs and low-memory devices show
+  up to 12 songs per page with Previous and Next controls.
+- Empty searches offer suggestions based on the queue, songs sung on this
+  device, saved songs and recent matches. Suggestions run locally.
+
 ## [2.11.0] - 2027-01-01
 
 ### Added
