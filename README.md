@@ -81,8 +81,10 @@ Premium recognition inside the embedded player depends on YouTube and browser se
 3. In **Actions**, enable workflows if GitHub has disabled them for the fork, then run **Deploy website to GitHub Pages**.
 4. Wait for the deployment job to succeed, then open https://augustof2022.github.io/KaraokeNatinWeb/.
 
-Later pushes affecting `web/` automatically redeploy the site. The workflow publishes only the browser
-app’s static files; Rust, Android SDKs, desktop installers, and application secrets are not needed.
+Before publishing, configure the [Cloudflare room service](services/rooms/README.md)
+or set the repository variable `DISABLE_CLOUD_ROOMS=true` for WebRTC only.
+Later pushes affecting `web/` automatically redeploy the site. Worker credentials
+stay in GitHub Actions and the browser gets only the public endpoints.
 
 For local website development:
 

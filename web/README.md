@@ -1,6 +1,6 @@
 # KaraokeNatin (web)
 
-A karaoke room that runs entirely in browsers. One screen hosts and plays the video;
+Browser karaoke with a Cloudflare room service and a direct WebRTC backup. One screen hosts and plays the video;
 everyone else scans a QR code and their phone becomes a remote — search a song, queue it,
 reorder, skip.
 
@@ -48,7 +48,22 @@ you to fill in. Then:
 
 Changes only to `tools/`, docs or tests don't need a new version.
 
-## How it connects without a backend
+## How rooms connect
+
+The published site uses secure WebSockets to a [Cloudflare Worker](../services/rooms/README.md).
+A room code selects one Durable Object. The projector handles admission and sends
+each phone its own view of the room. Joining, returning from another app and
+rescanning the QR code reuse the same local guest identity where available.
+The service sees room messages, including guest names, queue data and shared
+backdrops. It stores no message history. YouTube plays directly on the host.
+
+Host Setup shows the app’s estimated daily request budget. At 80% the host sees
+a warning. At 95% playback clock updates slow down. When the budget runs out,
+or the service cannot be reached, phones try WebRTC automatically. The host
+keeps playing even if both connections fail. A working internet connection
+is still required for YouTube. Keep the projector tab running.
+
+### Direct WebRTC backup
 
 Two browsers can talk directly over a WebRTC data channel, but they cannot *find* each other
 alone — someone has to pass the first connection details across. That is the only job given
@@ -520,11 +535,8 @@ history. A round of Song Roulette is won by taking the night's top roulette scor
 once by the host and written onto the score entry so every phone reads the same verdict
 rather than racing the crown it can see.
 
-It lives in this browser's local storage and goes nowhere else — there is no account to
-attach it to and no server to send it to. That is not a policy that could change; it is the
-shape of the app. The page says so above the first number, because a page full of personal
-history that does not say where it lives is a page people are right to distrust, and there
-is a button at the bottom that erases the lot.
+Your personal history stays in local storage. Use the button at the bottom of
+the page to erase it. Room scores are shared with other participants.
 
 ## The small things
 

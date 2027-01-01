@@ -12,6 +12,15 @@ Versions follow [Semantic Versioning](https://semver.org/): **patch** (2.6.10 â†
 for fixes, **minor** (2.6 â†’ 2.7) for new features, **major** for changes that break
 existing rooms or saved data.
 
+## [2.11.0] - 2027-01-01
+
+### Added
+- Rooms use a Cloudflare WebSocket connection first. Guests can rejoin with
+  their saved identity and approval. WebRTC remains available as a backup.
+- Host Setup shows the estimated daily room budget. Warnings appear at 80%
+  and 95%. Near the limit only playback clock updates slow down. The host
+  keeps its queue and local controls if room services become unavailable.
+
 ## [2.10.6] - 2027-01-01
 
 ### Fixed

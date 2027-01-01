@@ -12,6 +12,26 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  rooms:
+    name: Cloudflare room and WebRTC fallback
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install test runtime
+        run: |
+          npm ci --prefix web/tools
+          (cd web/tools && npx playwright install --with-deps chromium)
+          npm install --prefix "$RUNNER_TEMP/room-tools" --no-audit --no-fund wrangler@4.156.1
+      - name: Exercise room joins, approval, reconnects and failover
+        run: |
+          export PATH="$RUNNER_TEMP/room-tools/node_modules/.bin:$PATH"
+          bash services/rooms/test.sh
   frontend:
     name: Typecheck and test (frontend)
     runs-on: ubuntu-latest

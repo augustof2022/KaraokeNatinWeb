@@ -171,10 +171,32 @@
     var room = app.state;
     function currentRoom() { return app.role === "host" && app.state === room; }
     var nextLimitNotice = 0;
+    var lastWarning = 0;
+    app.cloudBudget = 0;
+    var cloudStatus = $("#cloud-status");
+    cloudStatus.hidden = !KN.cloud;
+    cloudStatus.textContent = "Connecting to the room service…";
 
     app.net = KN.net.host(code, {
       token: app.hostToken,
+      aliases: resumed && resumed.aliases,
+      roomSecret: resumed && resumed.roomSecret,
       on: {
+        cloud: function (online, percent) {
+          if (!currentRoom()) return;
+          app.cloudBudget = percent || 0;
+          var warning = percent >= 100 ? 100 : percent >= 95 ? 95 : percent >= 80 ? 80 : 0;
+          var note = online ? "Cloud rooms online · " + percent + "% of today’s app budget reserved. Resets at 00:00 UTC." :
+            "Cloud rooms unavailable. Guests can try the backup connection. Playback stays on this device.";
+          if (warning === 100) note = "Daily room budget reached. Switching to backup connections until the reset at 00:00 UTC.";
+          else if (warning === 95) note += " Sending fewer playback updates.";
+          else if (warning === 80) note += " Approaching the daily limit.";
+          cloudStatus.textContent = note;
+          if (warning > lastWarning) toast(note, "warn");
+          lastWarning = warning;
+          renderConnection();
+          renderLobby();
+        },
         "guest-open": function (link) {
           if (!currentRoom()) return;
           app.hostJoinError = "";
@@ -1353,11 +1375,12 @@
     var quiet = opts && opts.quiet;
     var progress = opts && opts.progress;
     var now = Date.now();
-    if (quiet && now - lastBroadcast < 2500) {
+    var cadence = app.cloudBudget >= 95 ? 10000 : 2500;
+    if (quiet && now - lastBroadcast < cadence) {
       clearTimeout(broadcastPending);
       broadcastPending = setTimeout(function () {
         broadcastState({ quiet: true, progress: progress, playbackOnly: opts && opts.playbackOnly });
-      }, 2500);
+      }, cadence);
       return;
     }
     clearTimeout(broadcastPending);
@@ -1384,6 +1407,8 @@
       at: Date.now(),
       code: app.state.code,
       token: app.hostToken,
+      roomSecret: app.net && app.net.roomSecret,
+      aliases: app.net && app.net.aliases,
       queue: app.state.queue,
       now: app.state.now,
       rev: app.state.rev,
@@ -2271,6 +2296,7 @@
     if (blocked) {
       title.textContent = app.guestEverConnected ? "Reconnecting to the room" : "Joining the room";
       var phases = {
+        cloud: "Connecting to your room…",
         broker: "Connecting to the room service. Keep this page open; we’ll continue automatically.",
         host: "Looking for the host. Keep the host’s room page open.",
         peer: "Connecting your device to the host. The host will receive your approval request when this connection is ready.",
@@ -2278,6 +2304,7 @@
         sync: "Connected to the host. Loading the room…"
       };
       var failures = {
+        "cloud-offline": "The room service is unavailable. Trying the backup connection…",
         "broker-unavailable": "The room service did not respond. Trying another connection automatically.",
         "no-host": "The host could not be found yet. Check the room code and keep the host’s room page open.",
         "host-unreachable": "The host did not answer yet. Keep its room page open; we’re trying again automatically.",
@@ -3964,7 +3991,7 @@
 
   /* Also the ?v= on every asset in index.html and in sw.js SHELL_FILES.
    * tools/version-check.js fails the build if the three drift apart. */
-  var APP_VERSION = "2.10.6";
+  var APP_VERSION = "2.11.0";
   var UPDATE_CHECK_MS = 30 * 60 * 1000;
 
   var swReg = null;
