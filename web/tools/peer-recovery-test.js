@@ -64,7 +64,7 @@ function harness(options = {}) {
   const context = vm.createContext({
     console, crypto: crypto.webcrypto, Uint8Array, Promise, Math,
     KN_TURN_ENDPOINT: options.relay ? "https://relay.example/ice" : "",
-    fetch: async () => ({ok:!options.relayFails,json:async()=>({iceServers:[{urls:["turns:turn.example:443?transport=tcp"],username:"short-lived",credential:"temporary"}]})}),
+    fetch: options.fetch || (async () => ({ok:!options.relayFails,json:async()=>({iceServers:[{urls:["turns:turn.example:443?transport=tcp"],username:"short-lived",credential:"temporary"}]})})),
     Date: { now: () => now }, document,
     KN_BROKERS: (options.brokers || ["local-broker"]).map((host) => ({ host, port: 1234, path: "/", key: "peerjs" })),
     WebSocket: Socket, RTCPeerConnection: PC,
@@ -172,6 +172,41 @@ test("a configured relay outage reports failure rather than silently using the p
   assert.ok(reasons.includes("relay-unavailable"));
   assert.equal(h.sockets[0].sent.some(m=>m.type==="OFFER"),false);
   guest.stop();
+});
+
+test("a confirmed relay limit pauses requests for one minute and then recovers", async () => {
+  let requests = 0;
+  const h = harness({ relay: true, fetch: async () => {
+    if (++requests === 1) return {ok:false, status:429};
+    return {ok:true, json:async () => ({iceServers:[{urls:["turns:turn.example:443"],username:"user",credential:"temporary"}]})};
+  } });
+  const reasons = [];
+  const guest = h.net.join("ABC234", {state:(s, reason) => { if (s === "retrying") reasons.push(reason); }});
+  h.sockets[0].open();
+  await flush();
+  assert.deepEqual(reasons, ["relay-limited"]);
+  for (let i = 0; i < 6; i++) { guest.retryNow(); h.event("online"); await h.advance(9900); }
+  assert.equal(requests, 1);
+  assert.equal(h.sockets.length, 1);
+  await h.advance(1200);
+  assert.equal(requests, 2);
+  h.sockets[1].open();
+  await flush();
+  assert.ok(h.sockets[1].sent.some(m => m.type === "OFFER"));
+  guest.stop();
+});
+
+test("a host reports a relay limit while keeping its room registered", async () => {
+  const h = harness({relay:true, fetch:async () => ({ok:false, status:429})});
+  const host = h.net.host("ABC234");
+  const reasons = [];
+  host.on("guest-close", (_, reason) => reasons.push(reason));
+  h.sockets[0].open();
+  h.sockets[0].receive(offer());
+  await flush();
+  assert.deepEqual(reasons, ["relay-limited"]);
+  assert.equal(host.onlineBrokers(), 1);
+  host.stop();
 });
 
 test("a failed device connection eventually retries with a useful reason", async () => {

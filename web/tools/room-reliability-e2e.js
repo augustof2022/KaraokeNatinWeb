@@ -93,6 +93,8 @@ async function main() {
     await host.evaluate(() => window.__hostEvents["guest-close"]({id:"failed"}, "relay-unavailable"));
     assert.equal(await host.locator("#fs-pending").isVisible(), true, "the host sees connection failures in fullscreen");
     assert.ok((await host.locator("#fs-connection-status").textContent()).includes("unavailable"));
+    await host.evaluate(() => window.__hostEvents["guest-close"]({id:"limited"}, "relay-limited"));
+    assert.match(await host.locator("#fs-connection-status").textContent(), /wait a minute/);
     await host.evaluate(() => { window.__alice = window.__fakeJoin("alice", "Alice"); });
     await host.locator("#fs-pending:not([hidden])").waitFor();
     const joinBox = await host.locator("#fs-join").boundingBox();
@@ -244,6 +246,11 @@ async function main() {
     assert.equal(await guest.locator("#guest-retry").isVisible(), false, "a couple of automatic retries are not a failure yet");
     await guest.evaluate(() => window.__guest.handlers.state("retrying", "host-unreachable"));
     await guest.locator("#guest-retry").waitFor({ state: "visible" });
+    await guest.evaluate(() => window.__guest.handlers.state("retrying", "relay-limited"));
+    assert.match(await guest.locator("#guest-reconnect-text").textContent(), /retry automatically in about a minute/);
+    assert.equal(await guest.locator("#guest-retry").isHidden(), true);
+    assert.equal(await guest.locator("#guest-leave").isVisible(), true);
+    await guest.evaluate(() => window.__guest.handlers.state("connecting", "broker"));
     await guest.locator("#guest-retry").click();
     assert.equal(await guest.evaluate(() => window.__guest.retries), 1);
     await guest.evaluate(() => { window.__guest.open = true; window.__guest.handlers.state("connected"); });

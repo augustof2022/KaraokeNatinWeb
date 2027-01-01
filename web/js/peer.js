@@ -61,9 +61,11 @@
   // Only the expiring connection credentials reach the browser.
   var relayEndpoint = global.KN_TURN_ENDPOINT || "";
   var relayPending = null, relayCached = null, relayCachedAt = 0;
+  var relayLimitedUntil = 0;
   function relayConfig() {
     if (!relayEndpoint) return Promise.resolve(null);
     if (relayCached && Date.now() - relayCachedAt < 300000) return Promise.resolve(relayCached);
+    if (Date.now() < relayLimitedUntil) return Promise.reject(new Error("relay-limited"));
     if (relayPending) return relayPending;
     var controller = typeof global.AbortController === "function" ? new global.AbortController() : null;
     var timer;
@@ -73,6 +75,12 @@
     var request = Promise.resolve().then(function () {
       return global.fetch(relayEndpoint, {mode:"cors",cache:"no-store",credentials:"omit",signal:controller ? controller.signal : undefined});
     }).then(function (response) {
+      // The credential Worker allows ten requests per public IP per minute.
+      // Other failures (including an unreadable response) are not proof of a limit.
+      if (response.status === 429) {
+        relayLimitedUntil = Date.now() + 60000;
+        throw new Error("relay-limited");
+      }
       if (!response.ok) throw new Error("relay-unavailable");
       return response.json();
     }).then(function (data) {
@@ -87,7 +95,11 @@
     });
     relayPending = Promise.race([request,timeout]).then(function (config) {
       clearTimeout(timer); relayPending = null; return config;
-    }, function () { clearTimeout(timer); relayPending = null; throw new Error("relay-unavailable"); });
+    }, function () {
+      clearTimeout(timer);
+      relayPending = null;
+      throw new Error(Date.now() < relayLimitedUntil ? "relay-limited" : "relay-unavailable");
+    });
     return relayPending;
   }
 
@@ -787,7 +799,7 @@
           .catch(function (e) {
             if (stopped || links[cid] !== link) return;
             console.warn("[kn] answer failed", e);
-            link.destroy(e.message === "relay-unavailable" ? "relay-unavailable" : "answer-failed");
+            link.destroy(e.message === "relay-limited" || e.message === "relay-unavailable" ? e.message : "answer-failed");
           });
       } else if (msg.type === "CANDIDATE") {
         var current = links[cid];
@@ -934,6 +946,17 @@
 
     function startAttempt() {
       if (stopped || !claimed) return;
+      if (Date.now() < relayLimitedUntil) {
+        // Focus, Retry and a new room in this tab share the same cooldown.
+        if (!retryTimer) {
+          setState("retrying", "relay-limited");
+          retryTimer = setTimeout(function () {
+            retryTimer = null;
+            startAttempt();
+          }, relayLimitedUntil - Date.now() + Math.random() * 500);
+        }
+        return;
+      }
       clearTimeout(retryTimer);
       retryTimer = null;
       teardown();
@@ -1105,7 +1128,9 @@
           setPhase("host");
           sendOffer(a);
         })
-        .catch(function (e) { if (a.gen === gen) fail(e.message === "relay-unavailable" ? "relay-unavailable" : "offer-failed"); });
+        .catch(function (e) {
+          if (a.gen === gen) fail(e.message === "relay-limited" || e.message === "relay-unavailable" ? e.message : "offer-failed");
+        });
     }
 
     function sendOffer(a) {
@@ -1172,6 +1197,7 @@
       if (stopped) return;
       var wasConnected = att && att.connected;
       teardown();
+      if (Date.now() < relayLimitedUntil) { startAttempt(); return; }
       // The last broker just worked. Try it first on a data-channel loss,
       // rotating only if a subsequent negotiation fails.
       if (wasConnected) brokerIndex = lastGood;

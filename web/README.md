@@ -78,6 +78,10 @@ Room connections are the part that actually breaks in the wild, so redundancy is
 - **STUN and TURN.** The offer and answer each wait up to 150 ms for the first
   network address. Later addresses, including relay routes for mobile networks,
   follow separately. A lost offer is sent again with the same connection ID.
+  The optional credential Worker limits requests to ten per minute per public IP.
+  A visible HTTP 429 response explains the delay on that device and pauses
+  credential requests in that tab for one minute. Other network errors don't
+  identify a quota and receive the general connection warning.
 - **Heartbeats.** Both sides send a ping every five seconds. After three silent
   intervals a foreground guest checks whether the connection still works.
 - **Backoff with jitter** on every reconnect, so a flapping network does not turn into a

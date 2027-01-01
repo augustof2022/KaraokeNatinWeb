@@ -170,6 +170,7 @@
     app.approved = app.approved || {};
     var room = app.state;
     function currentRoom() { return app.role === "host" && app.state === room; }
+    var nextLimitNotice = 0;
 
     app.net = KN.net.host(code, {
       token: app.hostToken,
@@ -187,7 +188,13 @@
         "guest-connecting": function () { if (currentRoom()) { app.hostJoinError = ""; renderLobby(); } },
         "guest-close": function (link, reason) {
           if (!currentRoom()) return;
-          if (reason === "relay-unavailable") app.hostJoinError = "The connection service is unavailable. New guests are retrying automatically.";
+          if (reason === "relay-limited") {
+            app.hostJoinError = "Too many connection requests. New guests may need to wait a minute. You can keep singing.";
+            if (Date.now() >= nextLimitNotice && !document.fullscreenElement && !windowStage) {
+              nextLimitNotice = Date.now() + 60000;
+              toast(app.hostJoinError, "warn");
+            }
+          } else if (reason === "relay-unavailable") app.hostJoinError = "The connection service is unavailable. New guests are retrying automatically.";
           else if (reason === "connect-timeout" || reason === "answer-failed") app.hostJoinError = "A guest connection could not finish. Waiting for another attempt…";
           delete app.guestNames[link.id];
           if (incomingBackdrop && incomingBackdrop.linkId === link.id) dropIncomingBackdrop();
@@ -1413,6 +1420,7 @@
         app.connection = s;
         app.joinDetail = detail || "";
         if (s === "retrying") { app.joinFailure = detail || ""; app.joinFailCount = (app.joinFailCount || 0) + 1; }
+        if (s === "connecting" && app.joinFailure === "relay-limited") app.joinFailure = "";
         if (s === "connected") app.joinFailCount = 0;
         if (s !== "connected") { app.guestSynced = false; verifying = false; }
         renderConnection(detail);
@@ -2180,7 +2188,7 @@
     badge.title = detail ? "via " + detail : "";
     updateGuestReconnect();
     // Retry is not offered while a brief reconnect is still sorting itself out.
-    $("#retry-btn").hidden = app.role !== "guest" || displayState === "connected" || reconnectQuiet();
+    $("#retry-btn").hidden = app.role !== "guest" || displayState === "connected" || reconnectQuiet() || app.joinDetail === "relay-limited";
   }
 
   function guestReady() {
@@ -2275,6 +2283,7 @@
         "host-unreachable": "The host did not answer yet. Keep its room page open; we’re trying again automatically.",
         "peer-timeout": "The host answered, but the connection between the networks did not finish. Trying again automatically.",
         "ice-failed": "The network could not connect the devices. Trying again automatically.",
+        "relay-limited": "Too many connection requests from this network. Keep this page open. We’ll retry automatically in about a minute.",
         "relay-unavailable": "The connection service is temporarily unavailable. Trying again automatically."
       };
       message.textContent = navigator.onLine === false ? "Your device is offline. Room controls will return after you reconnect." :
@@ -2285,7 +2294,7 @@
     }
     if (blocked) {
       var retryButton = $("#guest-retry");
-      var showRetry = reconnectNeedsAction();
+      var showRetry = reconnectNeedsAction() && app.joinDetail !== "relay-limited";
       var revealing = retryButton.hidden && showRetry;
       retryButton.hidden = !showRetry;
       $("#guest-reconnect .modal").classList.toggle("is-offline", navigator.onLine === false);

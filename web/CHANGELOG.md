@@ -26,6 +26,8 @@ existing rooms or saved data.
   after 750 ms and temporarily skip an unresponsive backup.
 - A phone reconnecting after a drop tries the last working service first.
   **Retry now** becomes available after five seconds or sooner after repeated failures.
+- If the connection service reports too many requests, the app explains the
+  one-minute pause and retries automatically. Current playback continues.
 
 ## [2.10.4] - 2026-12-31
 
